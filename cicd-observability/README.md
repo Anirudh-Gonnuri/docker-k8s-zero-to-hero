@@ -66,6 +66,8 @@ Anyone can follow this track. If you can run `docker run` ([D01](../docker/01-fi
 | Prometheus, Alertmanager and Grafana for application observability | [See Everything](compose-edition/see-everything/README.md) |
 
 ## 🏁 Run the two projects (the commands, in order)
+> 💻 **Best way to learn: run it on your own computer** in a kind cluster that stays up until you stop it. [Step-by-step guide](local-cluster/README.md) (`./cicd-observability/scripts/local-cluster.sh check` first tells you whether your machine can run it).
+
 **First time on this machine?** Get the course (if the folder already exists, git says so and you can ignore that) and go into it. Do NOT use `--depth`: Jenkins needs the full history.
 ```bash
 git clone https://github.com/vellankikoti/docker-k8s-zero-to-hero.git

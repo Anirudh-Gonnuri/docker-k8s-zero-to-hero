@@ -1,0 +1,60 @@
+# The "run it on your own computer" path: local-cluster.sh creates a kind cluster, then the lightest project runs on it,
+# then pause / resume / down are exercised. This is what a learner does on a laptop.
+name: Local kind cluster
+on:
+  push:
+    paths: ['cicd-observability/scripts/local-cluster.sh', 'cicd-observability/k8s/kind/**', 'cicd-observability/scripts/k8s-lib.sh', '.github/workflows/local-cluster-ci.yml']
+  pull_request:
+    paths: ['cicd-observability/scripts/local-cluster.sh', 'cicd-observability/k8s/kind/**', 'cicd-observability/scripts/k8s-lib.sh', '.github/workflows/local-cluster-ci.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-cluster-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-kind:
+    name: check, up, Infra Factory, pause/resume, down
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: check (capacity)
+        run: ./cicd-observability/scripts/local-cluster.sh check
+      - name: up (installs kind, kubectl, helm; creates the cluster)
+        run: ./cicd-observability/scripts/local-cluster.sh up
+      - name: the context is the course cluster
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          test "$(kubectl config current-context)" = "kind-z2h"
+          kubectl get nodes
+      - name: Infra Factory on it (up, plan, policy, apply, verify, cleanup)
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          ./cloud-native-ops/projects/infra-factory/scripts/up.sh
+          TF=./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh
+          $TF dev plan
+          $TF dev policy
+          $TF dev apply
+          ./cloud-native-ops/projects/infra-factory/scripts/verify.sh dev
+          ./cloud-native-ops/projects/infra-factory/scripts/cleanup.sh -y
+      - name: pause, resume
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          ./cicd-observability/scripts/local-cluster.sh pause
+          ./cicd-observability/scripts/local-cluster.sh resume
+          kubectl get nodes
+      - name: diagnostics on failure
+        if: failure()
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          kubectl get pods -A || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -30 || true
+      - name: down
+        if: always()
+        run: ./cicd-observability/scripts/local-cluster.sh down -y

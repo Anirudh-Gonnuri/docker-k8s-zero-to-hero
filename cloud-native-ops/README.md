@@ -45,6 +45,8 @@ In a hurry? Do the two projects: each one has a ⭐ live path.
 | the 60 scenarios | the **drills**: each game-day failure echoes one (`gameday.sh`) |
 
 ## 🏁 Run the two projects (the commands, in order)
+> 💻 **Best way to learn: run it on your own computer** in a kind cluster that stays up until you stop it. [Step-by-step guide](../cicd-observability/local-cluster/README.md) (`./cicd-observability/scripts/local-cluster.sh check` first tells you whether your machine can run it).
+
 **First time on this machine?** Get the course (if the folder already exists, git says so and you can ignore that) and go into it. Do NOT use `--depth`: Jenkins needs the full history.
 ```bash
 git clone https://github.com/vellankikoti/docker-k8s-zero-to-hero.git
