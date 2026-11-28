@@ -140,37 +140,53 @@ It is 7 p.m. on the busiest evening. You are on call. Something is about to go w
 ```
 **Every incident is the same four steps:** ① cause it · ② watch the dashboard, the Pods and the inbox · ③ investigate with `kubectl` and the logs · ④ recover. Run **one at a time**, and finish ④ before the next.
 
-```bash
-GD=./cicd-observability/projects/see-everything/scripts/gameday.sh
-```
 
 ---
 ### 🧪 5.1 `errors`: a bad release, 30% of orders fail
-**① Cause:** `$GD start errors`
+**① Cause** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh start errors
+```
 🔮 **Predict first:** will the Pods look broken? Which panel moves first?
 **② Watch:**
 - *Pods:* **nothing looks wrong**: `Running 1/1`, no restarts. The app is up, it just answers badly. That is why you need metrics.
 - *Dashboard:* the **Error ratio** panel climbs to about 30%; **Burn rate** and **Error budget** move.
-- *Inbox:* after about **4 minutes** an email whose subject starts `[FIRING:1] OrderSLOFastBurn`. To wait for it with progress every 30 s: `$GD watch OrderSLOFastBurn`.
+- *Inbox:* after about **4 minutes** an email whose subject starts `[FIRING:1] OrderSLOFastBurn`. To wait for it with progress every 30 s, run this in terminal 2:
+  ```bash
+  ./cicd-observability/projects/see-everything/scripts/gameday.sh watch OrderSLOFastBurn
+  ```
 
 **③ Investigate like on call:**
 ```bash
 helm history chai-stall -n stall-demo        # revision 2 "deployed", revision 1 "superseded": a release caused this
 ```
 Grafana → Explore → Loki: `{service="chai-stall"} | json | level="error"`: the error lines, each with a `trace_id`; click one to jump into Jaeger.
-**④ Recover:** `$GD recover`. Within a minute or two the error ratio falls and a `[RESOLVED]` email follows.
+**④ Recover** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh recover
+```
+Within a minute or two the error ratio falls and a `[RESOLVED]` email follows.
 🧠 **Echoes S5.4.** *Metrics told you; `kubectl` alone would not have.*
 
 ### 🧪 5.2 `slow`: every order takes 800 ms
-**① Cause:** `$GD start slow`
+**① Cause** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh start slow
+```
 🔮 **Predict:** errors? or something else?
 **② Watch:** *Pods:* all fine. *Dashboard:* the **latency p95** line jumps to about 0.8 s; the error ratio stays at 0. *Inbox:* `[FIRING:1] ChaiStallHighLatency` (it fires once the p95 stays above 0.5 s for 30 s; p95 is measured over 5 minutes, so allow a few minutes).
 **③ Investigate:** Jaeger http://localhost:16686 → service `chai-stall` → **Find Traces**: every order is a long bar. Open one: the time is spent inside the order itself, not in the network.
-**④ Recover:** `$GD recover`.
+**④ Recover** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh recover
+```
 🧠 **Echoes S5.2.** *Slow is not down: no error rate would ever have caught it.*
 
 ### 🧪 5.3 `crashloop`: a typo in the config
-**① Cause:** `$GD start crashloop`
+**① Cause** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh start crashloop
+```
 🔮 **Predict:** do customers notice? (Think about `maxUnavailable: 0` from the rolling update.)
 **② Watch:** *Pods:* the two old Pods stay `Running` (the rolling update never removes a Ready Pod before its replacement is Ready) and **one new Pod** shows `CrashLoopBackOff` with the RESTARTS count climbing. *Dashboard:* customers are fine. *Inbox:* `[FIRING:1] ChaiStallPodRestarting`.
 **③ Investigate:**
@@ -179,22 +195,39 @@ kubectl -n stall-demo get pods                                         # find th
 kubectl -n stall-demo logs <the-crashing-pod> --previous | tail -5      # what it said before it died
 ```
 The log names the bad value (`thirty-percent` is not a number).
-**④ Recover:** `$GD recover`. *Echoes S1.3.*
+**④ Recover** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh recover
+```
+*Echoes S1.3.*
 
 ### 🧪 5.4 `bad-image`: a typo in the image tag
-**① Cause:** `$GD start bad-image`
+**① Cause** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh start bad-image
+```
 🔮 **Predict:** do customers notice?
 **② Watch:** *Pods:* the new Pod is `ErrImagePull` then `ImagePullBackOff`; the old Pods keep serving. *Dashboard:* **nothing changes for customers**. *Inbox:* `[FIRING:1] ChaiStallReplicasUnavailable` (it waits 1 minute).
 **③ Investigate:** `kubectl -n stall-demo describe pod <the-new-pod> | tail -8` → `Failed to pull image "...:1.0.0-typo"`.
-**④ Recover:** `$GD recover`. *Echoes S1.2.*
+**④ Recover** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh recover
+```
+*Echoes S1.2.*
 🧠 *Customers felt nothing, and the alert still fired.* That is why you alert on the **cluster's** view too, not only on customer pain.
 
 ### 🧪 5.5 `outage`: replicas set to 0
-**① Cause:** `$GD start outage`
+**① Cause** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh start outage
+```
 🔮 **Predict:** how fast does the alert come, and why is it the only **critical** one?
 **② Watch:** `kubectl -n stall-demo get pods` says `No resources found`. Dashboard **Is it up?** goes to 0 and traffic to 0. Inbox: `[FIRING:1] ChaiStallDown` (30 seconds, severity critical).
 **③ Investigate:** `kubectl -n stall-demo get deploy chai-stall` shows `0/0`; `helm history chai-stall -n stall-demo` shows who scaled it.
-**④ Recover:** `$GD recover`.
+**④ Recover** (terminal 2):
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh recover
+```
 
 ---
 ### 📊 Fill in what you saw
