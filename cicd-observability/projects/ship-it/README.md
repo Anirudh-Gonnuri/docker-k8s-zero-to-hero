@@ -56,7 +56,7 @@ flowchart LR
 | 2 | **Your repo → Git server → Jenkins** | a push reaches Jenkins; jobs are generated from Git | 10 m |
 | 3 | **The first green pipeline** | test → build → scan → push → staging → production | 25 m |
 | 4 | **Ship a feature, test-first** | a `git push` reaches production by itself | 25 m |
-| 5 | **Release four ways** | recreate, rolling, blue/green, canary + automatic rollback | 30 m |
+| 5 | **Release four ways and watch** | recreate, rolling, blue/green, canary, and the same bug through three of them | 45 m |
 | 6 | **Break it on purpose** | seven gates, seven different failures | 30 m |
 | 7 | Extend the factory | your own check, button, stage | 20 m |
 | 8 | The same pipeline on GitHub Actions / GitLab CI | a second CI runs it | 30 m |
@@ -258,57 +258,289 @@ helm history chai-blue -n stall-prod                           # which revision 
 3. `git remote -v` must show `localhost:3001`; `./cicd-observability/scripts/forward.sh status` must show the Git server door open.
 </details>
 
-## Phase 5: Release four ways (30 min)
-Use **Build with Parameters**; set `REQUIRE_APPROVAL` off to move faster. Keep `kubectl -n stall-prod get pods -w` open in a terminal and **watch the Pods**: that is the strategy, made visible.
+## Phase 5: Release four ways and watch what happens (45 min)
 
-| Try | Parameters | What you will see |
-|---|---|---|
-| **Blue/Green** | `STRATEGY=bluegreen` | the new version appears in the *idle* colour (`chai-green`), `helm test` passes, then the weights flip: `kubectl -n stall-prod get httproute chai -o jsonpath='{.spec.rules[0].backendRefs[*].weight}'` |
-| **Rolling** | `STRATEGY=rolling` | the live release is updated **in place**, Pod by Pod: a new Pod appears, becomes Ready, an old one terminates (`maxSurge 1, maxUnavailable 0`, Lab K06) |
-| **Recreate** | `STRATEGY=recreate` | **all** old Pods terminate first, then new ones start: **an outage**. Prove it: `while true; do curl -s -o /dev/null -w '%{http_code} ' localhost:8090/api/info; sleep 0.3; done` and count the non-200s |
-| **A good canary** | `STRATEGY=canary`, `CANARY_PERCENT=40` | 40% of traffic goes to the idle colour; the check judges *that colour's own* answers; the canary is **promoted** |
-| **A bad canary** | `STRATEGY=canary`, **`INJECT_BUG` ticked**, `CANARY_PERCENT=40` | the check reports ~30% errors, the pipeline **sets the weights back by itself** and the build is red |
+### 📖 The story
+It is the night before Diwali. The chai stall has a new menu card and 2,000 customers arrive at 7 a.m. The owner must change the menu **while the stall is open**. There are four ways to do it, and each one is a different promise to the customer. You will release the same change four ways from Jenkins and **watch with `kubectl`** what each one does.
 
-For the bad canary read the console: `chai-green…: 12 failed of 40 requests = 30% (limit 5%)`, then `canary removed: 100% of traffic back to chai-blue`. Confirm:
+### 🧠 The idea: a strategy is only "which Pods run, and which weights"
+Production has **two stalls**, `chai-blue` and `chai-green` (two Helm releases, **3 Pods each**). One signboard, the **HTTPRoute `chai`**, says what share of customers goes where: `blue=100 green=0`, or `60/40`, or `0/100`. Every strategy only changes what runs and the weights.
+
+> **Why 3 Pods per stall, not 1 or 2?** With one Pod a release is invisible: the number just jumps from "old" to "new". With three you can *see* it: rolling moves one Pod at a time (3 → 4 → 3 …), a blue/green flip moves all three customers' worth at once, and a canary really splits. (Production chart value: `replicaCount: 3` in `k8s/chart/chai-stall/values-prod.yaml`. Real production sizes this from load.) Your current production may still show 2 Pods: the **next release** makes it 3.
+
+| Way | In chai-stall words | Customers feel | Undo |
+|---|---|---|---|
+| **Blue/green** | build a second stall, taste its chai, then turn the signboard | nothing | turn it back: instant |
+| **Rolling** | replace the cooks one at a time | old and new menu answer together for a while | `helm rollback` |
+| **Recreate** | close the stall, change everything, reopen | **the stall is closed** for some seconds | redeploy |
+| **Canary** | send 40 of 100 customers to the new stall, watch their faces | a few, only if the new menu is bad | weights back: instant |
+
+### 🪟 What to open (once)
+1. **Jenkins** http://localhost:8081 → **chai-stall → ci-cd → Build with Parameters**. Untick `REQUIRE_APPROVAL` so builds do not wait. You start every experiment here.
+2. **Terminal A: the Pods** (leave it running):
+```bash
+kubectl -n stall-prod get pods -w
+```
+3. **Terminal B: the customers** (leave it running). One customer every half second asks the shop who served them. A failed answer prints `✖ FAILED`:
+```bash
+while true; do curl -sf -m 2 localhost:8090/api/info | sed -E 's/.*"version": "([^"]*)", "hostname": "(chai-[a-z]+)-.*/\2 v\1/' | grep . || echo "✖ FAILED"; sleep 0.5; done
+```
+You should see lines like `chai-blue v1.0.2`. (Nothing prints? The doors are closed: `./cicd-observability/scripts/forward.sh start`.)
+4. **Any time, who gets the customers?** (the signboard):
 ```bash
 kubectl -n stall-prod get httproute chai -o jsonpath='{range .spec.rules[0].backendRefs[*]}{.name}={.weight} {end}'; echo
-helm list -n stall-prod                                      # both releases exist; only one gets traffic
+```
+```
+chai-blue=100 chai-green=0
+```
+(It may say `chai-blue=0 chai-green=100`: whichever served last. Below, "live" is the colour with 100, "idle" is the other.)
+
+> 💡 **Small laptop?** Blue/green and canary run **6** Pods at once (they are tiny, but a 2 GB lab may struggle). After an experiment, in Jenkins open **Operations → ops-retire → Build**: it scales the idle stall to 0 and gives the memory back.
+
+**Every experiment is the same four steps:** ① pick the parameters in Jenkins and press **Build** · ② watch **Terminal A** (Pods) and **Terminal B** (customers) · ③ run the `kubectl` check shown · ④ undo.
+
+---
+### 🧪 5.1 Blue/green: the signboard flip
+**① Jenkins:** `STRATEGY=bluegreen` → **Build**.
+🔮 **Predict:** at the flip, does any customer fail? Do you see both versions at the same second?
+**② Watch:**
+- *Terminal A:* three new Pods `chai-green-…` go `0/1` → `1/1`, and a `chai-green-smoke` Pod ends `Completed` (that is `helm test`: the owner tasting the new stall's chai). The old `chai-blue-…` Pods **never move**.
+- *Terminal B:* lines `chai-blue v1.0.N`, then, in one step, `chai-green v1.0.N+1`. No `✖ FAILED`.
+
+**③ Check:** run the signboard command: `chai-blue=0 chai-green=100`. Then `helm list -n stall-prod`: **both** releases are there, the old stall is still warm.
+**④ Undo in one second:** Jenkins → **Operations → ops-rollback → Build**. Run the signboard command again: it is back to `chai-blue=100`. Terminal B shows the customers moving back with no `✖ FAILED`.
+🧠 **Takeaway:** the new version was proven **before** any customer saw it, and undo is instant. The price is **double the Pods** while both exist.
+
+---
+### 🧪 5.2 Rolling: replace the cooks one at a time
+**① Jenkins:** `STRATEGY=rolling` → **Build**.
+🔮 **Predict:** do old and new versions answer together? Does anyone fail?
+**② Watch:**
+- *Terminal A:* a **fourth** Pod appears (`maxSurge 1`: one extra at a time), becomes `1/1`, and only then an old Pod goes `Terminating` (`maxUnavailable 0`: a Ready Pod is never removed before its replacement is Ready). Then the next one the same way.
+- *Terminal B:* for a few lines you see **both** `chai-blue v1.0.N` and `chai-blue v1.0.N+1` mixed. No `✖ FAILED`.
+
+**③ Check:**
+```bash
+kubectl -n stall-prod rollout history deploy/chai-blue       # one numbered revision per release
+helm history chai-blue -n stall-prod                         # Helm's diary: superseded ... deployed
+```
+**④ Undo:** `helm rollback chai-blue -n stall-prod` (another rolling update back, so it takes the same minute; watch Terminal A).
+🧠 **Takeaway:** no extra Pods and no downtime, but for a while **two versions are live** (your app and database must cope), and a bad version reaches **real customers** while it rolls out.
+
+---
+### 🧪 5.3 Recreate: close the stall
+**① Jenkins:** `STRATEGY=recreate` → **Build**.
+🔮 **Predict:** how many seconds will customers fail?
+**② Watch:**
+- *Terminal A:* all three old Pods go `Terminating` **first**; only then do new Pods appear (`ContainerCreating` → `Running`).
+- *Terminal B:* a run of `✖ FAILED` lines (this is the outage), then normal again on the new version.
+
+**③ Check:** count the `✖ FAILED` lines in Terminal B and multiply by half a second. **That is your outage.** Write it in the table at the end.
+🧠 **Takeaway:** the simplest and cheapest way, and the only one here with a **guaranteed outage**. It is right when two versions *cannot* run together (a one-time data migration, a dev environment), and wrong for a stall that is open.
+
+---
+### 🧪 5.4 Canary: ask 40 customers first
+**① Jenkins:** `STRATEGY=canary`, `CANARY_PERCENT=40` → **Build**.
+🔮 **Predict:** what share of customers get the new version, and what happens after the check?
+**② Watch:**
+- *Jenkins console:* `canary: deploying 1.0.N to chai-green and sending 40% of traffic to it`, then `...: 0 failed of 100 requests = 0% (limit 5%)`, then `promoted: 100% of traffic to chai-green`.
+- *Terminal B:* for roughly 20 to 40 seconds about **4 in 10** lines say the new colour, the rest the old; then all new.
+
+**③ Check:** the signboard command: the new colour has 100. The pipeline judged the canary by sending 100 orders **straight to the new stall**, so even a small canary is judged on its own answers.
+**④ Undo:** **Operations → ops-rollback**.
+🧠 **Takeaway:** the change went to a *slice* of customers first and a **machine** decided, not a person watching a graph.
+
+---
+### 🧪 5.5 A bad release, three ways (the experiment that matters)
+In Jenkins tick **`INJECT_BUG`** ("30% of orders fail") and release the **same bug** three ways, one after the other. Keep Terminal B open and count `✖ FAILED` (it only shows failed *info* calls, so also watch the Jenkins console for the verdict).
+
+| Run | Jenkins parameters | What the Jenkins console says | What customers see |
+|---|---|---|---|
+| **A** | `STRATEGY=canary`, `CANARY_PERCENT=40`, `INJECT_BUG` | `...: 31 failed of 100 requests = 31% (limit 5%)` → `canary removed: 100% of traffic back to chai-blue` → **red**: `The canary failed its health check: rolled back automatically.` | a **few** failed orders for under a minute, then all old |
+| **B** | `STRATEGY=bluegreen`, `INJECT_BUG` | `chai-green fails its health check: NOT flipping traffic (production is unchanged)` → **red** | **nothing**: the signboard never turned |
+| **C** | `STRATEGY=rolling`, `INJECT_BUG` | **red**: the build rolls the release back | the bug reached **real customers** while it rolled out |
+
+(The numbers in your console differ; about 30 failures of 100 is the point.)
+**Check after each run:**
+```bash
+kubectl -n stall-prod get httproute chai -o jsonpath='{range .spec.rules[0].backendRefs[*]}{.name}={.weight} {end}'; echo
+helm list -n stall-prod                    # in A and B the bad release is still there with no customers
+helm history chai-blue -n stall-prod       # a failed release shows "failed", then "rolled back" or "superseded"
+```
+**Clean up the bad stall:** Jenkins **Operations → ops-retire**.
+🧠 **Takeaway:** the earlier the check, the fewer customers are hurt. Blue/green checks *before* customers; canary checks on a *few*; rolling checks while *everyone* is already on it.
+
+---
+### 📊 Fill in what you saw
+| Way | Customers who failed | Extra Pods while releasing | Undo |
+|---|---|---|---|
+| Blue/green | | +3 | instant (`ops-rollback`) |
+| Rolling | | +1 (3 → 4 → 3 ...) | a minute (`helm rollback`) |
+| Recreate | | 0 | a minute |
+| Canary | | +3 | instant, or automatic if it fails the check |
+
+### 🧠 Which would you choose? (answer first, then open)
+1. A tiny internal tool, 3 users, nobody cares for 30 seconds.
+2. A payment page on festival day. Memory is no problem.
+3. A big change where you are not sure it is good, and you have many customers.
+4. A database migration that old code cannot read.
+<details><summary>Answers</summary>
+
+1. **Recreate**: simplest and cheapest. 2. **Blue/green**: the flip is invisible and undo is instant. 3. **Canary**: let a few customers and a machine find the problem first. 4. **Recreate** (or a planned maintenance window): two versions must never run together.
+</details>
+
+### 🔧 The manual buttons
+Jenkins → chai-stall → **Operations** has `ops-status`, `ops-state`, `ops-promote`, `ops-rollback`, `ops-retire`. They run [`k8s-deploy.sh`](../../k8s/pipeline/k8s-deploy.sh) as the pipeline's own ServiceAccount. **Read that script once** (about 190 lines of `helm` and `kubectl`): you now know what each branch does. There is no magic in a deployment strategy: it is **which weights, when**.
+
+### ✅ Check yourself, then clean up
+```bash
 ./cicd-observability/projects/ship-it/scripts/verify.sh 5
 ```
-Use the **ops-\* buttons** (Jenkins → chai-stall → **Operations**) for manual control: `ops-status`, `ops-rollback`, `ops-promote`, `ops-retire` (scale the idle colour to 0). They run [`k8s/pipeline/k8s-deploy.sh`](../../k8s/pipeline/k8s-deploy.sh) as the pipeline's own ServiceAccount.
-
-**Read the script once** (about 190 lines of `helm` and `kubectl`): *every* strategy is a handful of Kubernetes commands you already know. There is no magic in a deployment strategy: it is **which weights, when**.
+It wants at least two image versions built and at least one **failed** build (you made several on purpose). Clean up: Jenkins **Operations → ops-retire → Build**, then `Ctrl+C` in Terminals A and B.
 
 ## Phase 6: Break it on purpose (30 min)
-A pipeline you have never seen *fail* is a pipeline you do not trust. Break it, one way at a time, in `~/chai-stall`, watch the right gate stop it, then undo with `git revert --no-edit HEAD && git push`.
+### 📖 The story
+A pipeline you have never seen **fail** is a pipeline you do not trust. The chai-stall owner has seven guards at seven doors. Today you try to sneak a mistake past each one, and you watch the **right guard** stop you. The earlier a guard stops a mistake, the cheaper it is.
 
-| # | Break | How | Which gate stops it | The Kubernetes scenario it echoes |
-|---|---|---|---|---|
-| A | a **failing test** | Phase 4a | *Test* stage | |
-| B | a **leaked secret** | `printf '\nAPI_KEY = "AKIAABCDEFGHIJKLMNOP"\n' >> app/app.py && git commit -am oops && git push` | *Secret scan* | S4.2 (secrets) |
-| C | a manifest the cluster would **reject** | delete the `securityContext:` block (the Pod-level one) from `chart/chai-stall/templates/deployment.yaml`, commit, push | *Chart: lint + ask the API server*: `violates PodSecurity "restricted"` | S4.5 / K16 |
-| D | an image that **runs as root** | `sed -i.bak '/^USER 10001/d' app/Dockerfile && rm app/Dockerfile.bak`, commit, push | *Deploy to staging*: the Pod stays `CreateContainerConfigError: container has runAsNonRoot and image will run as root`; the pipeline prints the evidence and rolls the release back | **S4.5** (the exact one) |
-| E | a **typo in the image name** | in `Jenkinsfile` change `PULL_REPO = 'localhost:30500/chai-stall'` to `'localhost:30500/chai-stal'` | *Deploy to staging*: `ImagePullBackOff`; the log prints the evidence (`Failed to pull image …`), then the release rolls back | **S1.2** |
-| F | a **buggy release** | Phase 5, bad canary | *Release to production*: automatic rollback | S5.4 |
-| G | **too many permissions asked** | no commit needed: `kubectl -n kube-system get pods --as=system:serviceaccount:cicd:jenkins-agent` | the API server: `forbidden` for ServiceAccount `jenkins-agent` | **S4.4** / K14 |
+### 🪟 How every break works (the same four steps)
+1. **Break:** run the commands shown, **in `~/chai-stall`** (your own repo). Each one ends with `git commit` and `git push`.
+2. **Watch:** a build starts by itself within seconds (the webhook). Open Jenkins → **chai-stall → ci-cd** and look at the stage view, and keep `kubectl -n cicd get pods -w` in a terminal.
+3. **Check:** the `kubectl` / `helm` commands shown.
+4. **Undo:** `cd ~/chai-stall && git revert --no-edit HEAD && git push` (this starts a green build).
 
-**For C, D, E, G do the forensics like an on-call engineer, with `kubectl`:**
+### 🧪 6.1 A failing test → the *Test* guard
+You already did this in **Phase 4a**: the build went red at **Test** and nothing was built.
+
+### 🧪 6.2 A leaked secret → the *Secret scan* guard
 ```bash
-kubectl -n stall-staging get pods                              # what state?
-kubectl -n stall-staging describe pod <name> | tail -15        # the event that explains it
-kubectl -n stall-staging get events --sort-by=.lastTimestamp | tail
-helm history chai-stall -n stall-staging                       # Helm's own record: "failed", then "rolled back"
+cd ~/chai-stall
+printf '\nAPI_KEY = "AKIAABCDEFGHIJKLMNOP"\n' >> app/app.py && git commit -am "oops" && git push
 ```
-Which gate caught each, and *when*? The earlier a gate catches something, the cheaper it is: C costs seconds, D and E cost minutes, F costs a few percent of users. Rank your seven.
+🔮 **Predict:** which stage goes red? Does anything reach staging?
+👀 **Watch:** the build goes **red at *Secret scan***. Its log prints the matching line (`app/app.py:...: API_KEY = "AKIA..."`) and then `✖ possible secret(s) found above.` The stages after it are skipped.
+✅ **Check:** nothing changed in the cluster: `helm list -n stall-staging` shows the same release and revision as before.
+🔙 **Undo:** `git revert --no-edit HEAD && git push`.
+🧠 A key in Git is already stolen the moment it is pushed. The guard's job is to stop it **before an image is built** with it inside. *(The Kubernetes scenario it echoes: S4.2.)*
+
+### 🧪 6.3 A manifest the cluster would refuse → the *Chart: lint + ask the API server* guard
+```bash
+cd ~/chai-stall
+sed -i.bak '/^      securityContext:/,/seccompProfile/d' chart/chai-stall/templates/deployment.yaml && rm chart/chai-stall/templates/deployment.yaml.bak
+git commit -am "remove the pod securityContext" && git push
+```
+(That deletes the three Pod-level `securityContext` lines. Check: `git diff HEAD~1 --stat` shows 3 lines removed.)
+🔮 **Predict:** will an image even be built?
+👀 **Watch:** **red at *Chart: lint + ask the API server***, with `violates PodSecurity "restricted"` in the log: the cluster itself said no, before anything was built.
+✅ **Check:** `kubectl get ns stall-staging stall-prod --show-labels | grep pod-security` shows the namespaces **enforce** `restricted`: that is who refused.
+🔙 **Undo:** `git revert --no-edit HEAD && git push`. *(Echoes S4.5 / Lab K16.)*
+
+### 🧪 6.4 An image that runs as root → caught in staging
+```bash
+cd ~/chai-stall
+sed -i.bak '/^USER 10001/d' app/Dockerfile && rm app/Dockerfile.bak
+git commit -am "drop the non-root user" && git push
+```
+🔮 **Predict:** this time the build gets further. How far?
+👀 **Watch:** the image **builds and is pushed**, then **red at *Deploy to staging***. In another terminal:
+```bash
+kubectl -n stall-staging get pods                     # the new Pod: CreateContainerConfigError
+kubectl -n stall-staging describe pod -l app.kubernetes.io/name=chai-stall | tail -12
+```
+You should see `container has runAsNonRoot and image will run as root`. The pipeline prints this **evidence first**, then rolls the release back.
+✅ **Check:** `helm history chai-stall -n stall-staging` (Helm's diary: `failed`, then `rolled back` or `superseded`) and `kubectl -n stall-staging get pods` (the good Pod is serving again).
+🔙 **Undo:** `git revert --no-edit HEAD && git push`. *(This is exactly Scenario S4.5.)*
+
+### 🧪 6.5 A typo in the image name → caught in staging
+```bash
+cd ~/chai-stall
+sed -i.bak "s|localhost:30500/chai-stall'|localhost:30500/chai-stal'|" Jenkinsfile && rm Jenkinsfile.bak
+git commit -am "typo in the image name" && git push
+```
+🔮 **Predict:** does the image get built? Which Pod state will you see?
+👀 **Watch:** the image builds fine (the build uses another variable), then **red at *Deploy to staging***: `kubectl -n stall-staging get pods` shows `ErrImagePull` then `ImagePullBackOff`; `describe pod` shows `Failed to pull image ... chai-stal`. Evidence is printed, then the release rolls back.
+🔙 **Undo:** `git revert --no-edit HEAD && git push`. *(Echoes S1.2.)*
+
+### 🧪 6.6 A buggy release → the *canary* guard
+This is **Phase 5.5**: release with `INJECT_BUG` ticked and watch the automatic rollback.
+
+### 🧪 6.7 A robot asking for too much → the API server's *RBAC* guard
+No commit needed:
+```bash
+kubectl -n kube-system get pods --as=system:serviceaccount:cicd:jenkins-agent
+```
+🔮 **Predict:** can the pipeline's own account look at other namespaces?
+👀 **You should see:** `Error from server (Forbidden): pods is forbidden: User "system:serviceaccount:cicd:jenkins-agent" cannot list resource "pods" ... in the namespace "kube-system"`.
+✅ **Check the other side:** `kubectl auth can-i create deployments -n stall-prod --as=system:serviceaccount:cicd:jenkins-agent` prints `yes`. Least privilege: it may do its job in `stall-prod` and nothing else. *(Echoes S4.4 / Lab K14.)*
+
+### 📊 Rank the guards
+Which guard caught each break, and **when**? Fill in:
+| Break | Caught at | What it cost |
+|---|---|---|
+| 6.3 manifest | chart check | seconds |
+| 6.2 secret | secret scan | seconds |
+| 6.4 root, 6.5 typo | deploy to staging | a few minutes, **no customer** |
+| 6.6 bug | canary in production | a few percent of customers, for under a minute |
+
+The earlier the guard, the cheaper the mistake.
 
 ## Phase 7: Extend the factory (20 min)
-Do **at least two**:
-1. **A new dynamic check.** Add `{"name": "no TODOs", "container": "tools", "cmd": "! grep -rn TODO app/app.py"}` to `pipeline-config.json`, push, run **dynamic-checks**: a new parallel stage appears without touching the Jenkinsfile. ([C03](../../C03-job-dsl-dynamic/README.md))
-2. **A new button.** The `ops-*` buttons come from the list in `jenkins/jobs/ops.groovy`. Add `'analyse'` (an action `k8s-deploy.sh` already has), push, run **00-seed**: a new **ops-analyse** job appears. (Adding a brand-new *action* means changing platform logic: `k8s/pipeline/k8s-deploy.sh` in the course repo, then `k8s-up.sh`.)
-3. **Autoscaling (K13).** Set `autoscaling.enabled: true` in `chart/chai-stall/values-prod.yaml` (needs metrics-server: `./scripts/install-metrics-server.sh`), push, release, then `kubectl -n stall-prod get hpa -w`.
-4. **A drain that cannot hurt (K17).** With `podDisruptionBudget.enabled`, run `kubectl drain <worker> --ignore-daemonsets --delete-emptydir-data` while you `curl` production in a loop: zero failures, because the PDB keeps one Pod up. `kubectl uncordon <worker>` afterwards.
-5. **A NetworkPolicy (K15).** Production already enables the chart's policy. From a throwaway Pod in `default`, `kubectl run t --rm -it --image=curlimages/curl -n default -- curl -m 3 chai-blue.stall-prod`: it is refused. From `stall-staging` or `cicd`: allowed. Why?
-6. **A new stage.** Add a stage after *Record the artifact* that fails the build if the image is larger than 150 MB (`ls -l out/image.tar`).
+Do **at least two**. Each one: **do → see → undo**, in `~/chai-stall`.
+
+### 🧩 7.1 A new check that you wrote (no Jenkinsfile change)
+```bash
+cd ~/chai-stall
+python3 - <<'PY'
+import json
+f = "pipeline-config.json"; d = json.load(open(f))
+d["checks"].append({"name": "no TODOs", "container": "tools", "cmd": "! grep -rn TODO app/app.py"})
+json.dump(d, open(f, "w"), indent=2)
+PY
+git commit -am "check: no TODOs" && git push
+```
+👀 **See:** Jenkins → chai-stall → **dynamic-checks → Build Now**: a new parallel stage **no TODOs** appears and goes green. Add `# TODO` to `app/app.py`, push, run again: **that stage goes red**. 🔙 `git revert --no-edit HEAD && git push`. ([C03](../../C03-job-dsl-dynamic/README.md))
+
+### 🧩 7.2 A new button
+```bash
+cd ~/chai-stall
+sed -i.bak "s/'retire'\]/'retire', 'analyse']/" jenkins/jobs/ops.groovy && rm jenkins/jobs/ops.groovy.bak
+git commit -am "button: analyse" && git push
+```
+👀 **See:** Jenkins → **00-seed → Build Now**; then **chai-stall → Operations** has a new **ops-analyse**. Build it: the console says `no canary is running` (that is what `k8s-deploy.sh analyse` answers when no canary exists). (A brand-new *action* means changing platform logic in the course repo's `k8s/pipeline/k8s-deploy.sh`, then `k8s-up.sh`.)
+
+### 🧩 7.3 Autoscaling (Lab K13)
+```bash
+./scripts/install-metrics-server.sh                       # from the course folder: the autoscaler needs numbers
+cd ~/chai-stall
+printf 'autoscaling:\n  enabled: true\n  minReplicas: 3\n  maxReplicas: 6\n' >> chart/chai-stall/values-prod.yaml
+git commit -am "autoscaling on" && git push
+```
+Release with Jenkins (`STRATEGY=rolling`), then:
+```bash
+kubectl -n stall-prod get hpa -w
+```
+👀 **See:** a line like `chai-blue   Deployment/chai-blue   cpu: 2%/70%   3   6   3`: the HPA keeps 3 to 6 Pods by CPU. 🔙 `git revert --no-edit HEAD && git push` and release again.
+
+### 🧩 7.4 A drain that cannot hurt (Lab K17)
+Production has a PodDisruptionBudget (`minAvailable: 1`). In one terminal run the customer loop from Phase 5 (Terminal B). In another:
+```bash
+kubectl get nodes
+kubectl drain <a-node-name> --ignore-daemonsets --delete-emptydir-data
+```
+👀 **See:** the drain moves Pods one by one (it **waits** rather than take the last Pod) and the customer loop shows **no `✖ FAILED`**. On a one-node `kind` cluster draining also removes your Jenkins, so **skip this one there**. 🔙 `kubectl uncordon <a-node-name>`.
+
+### 🧩 7.5 A network rule (Lab K15)
+Production already has a NetworkPolicy. Try to reach it from outside:
+```bash
+kubectl run t --rm -it --image=curlimages/curl -n default --restart=Never -- curl -m 3 chai-blue.stall-prod
+```
+👀 **See:** it **times out** (refused by the policy). Now from the allowed side:
+```bash
+kubectl run t --rm -it --image=curlimages/curl -n cicd --restart=Never -- curl -m 3 chai-blue.stall-prod
+```
+It answers. 🧠 *Why is `cicd` allowed and `default` not?* (Read `chart/chai-stall/templates/networkpolicy.yaml`.)
+
+### 🧩 7.6 A new stage that guards image size
+Add a stage after *Record the artifact* in `~/chai-stall/Jenkinsfile` that runs `test $(stat -c %s out/image.tar) -lt 157286400` (fail if the image is over 150 MB). Push; the stage is green. Lower the number until it goes red, then put it back.
 
 ## Phase 8: The same pipeline on GitHub Actions or GitLab CI (30 min)
 Jenkins is one CI. Most teams today run **Git-hosted CI**. Follow [**C01**](../../C01-git-based-ci/README.md) Steps 2 to 4 with your fork: [`.github/workflows/chai-stall-ci.yml`](../../../.github/workflows/chai-stall-ci.yml) runs tests on three Python versions, unit-tests the alert rules, builds and scans the image and publishes it to GHCR, with deploy jobs behind **environments** and approvals. For GitLab, copy [`ci-examples/gitlab-ci.yml`](../../ci-examples/gitlab-ci.yml). Where the Jenkins pipeline ends with `helm upgrade` into *your* cluster, a hosted runner needs credentials to reach a cluster: that is the one real step you would add in a company (a short-lived token or OIDC, never a kubeconfig in a variable).

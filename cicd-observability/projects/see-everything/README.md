@@ -74,6 +74,8 @@ A **502 Bad Gateway** from the lab link means the door is closed or listening on
 ## 🔭 Step 1: the notice board ⭐ (5 minutes)
 Open **Grafana** http://localhost:3000 (in a lab: port 3000; login admin / `z2h-grafana`) → **Dashboards → Chai Stall: Service Overview**. Set refresh **5s**, range **15 minutes**.
 Read it top to bottom: *Is it up?* → *Traffic, errors, latency* → *The SLO* → *Logs*. Those are the **four golden signals** (traffic, errors, latency, saturation). One look should tell you "fine" or "not fine".
+👀 **You should see (healthy):** *Is it up?* shows 2 Pods up; *Traffic* a steady line of orders; *Errors* at 0; *p95 latency* well under 0.5 s; the SLO panel green. If the lines are flat at 0, give the tiny customer a minute: `kubectl -n stall-demo get pods` must show `loadgen` Running.
+🔮 **Predict:** if one of the 2 app Pods died, which panel would show it first? (Try it in Step 2 with `scale`.)
 
 ## 📒 Step 2: ask Prometheus yourself (10 minutes)
 http://localhost:9090 → *Graph*. Try these, one at a time, and say what each means in chai-stall words:
@@ -84,7 +86,8 @@ sum by (item) (rate(orders_total[1m]))                          # the BUSINESS m
 histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{path="/order"}[5m])))   # p95: 19 of 20 customers wait less than this
 kube_deployment_status_replicas_available{namespace="stall-demo"}   # the cluster's own numbers (kube-state-metrics)
 ```
-*How does Prometheus know the Pods exist?* → `kubectl -n stall-demo get servicemonitor chai-stall -o yaml`. A **ServiceMonitor** says "scrape every Service with these labels". Scale the app (`kubectl -n stall-demo scale deploy chai-stall --replicas=3`) and watch `up` grow **without touching Prometheus**. Put it back with `--replicas=2`.
+*How does Prometheus know the Pods exist?* → `kubectl -n stall-demo get servicemonitor chai-stall -o yaml`. A **ServiceMonitor** says "scrape every Service with these labels". Scale the app (`kubectl -n stall-demo scale deploy chai-stall --replicas=3`) and watch `up` grow from 2 series to 3 **without touching Prometheus**. Put it back with `--replicas=2`.
+👀 **You should see:** `up{job="chai-stall"}` returns one row per Pod, each with value `1`; the orders-per-second query returns a number above 0; `kube_deployment_status_replicas_available{namespace="stall-demo"}` returns `2`. An empty result usually means the doors or the tiny customer are not running: `kubectl -n stall-demo get pods`.
 
 ## 📢 Step 3: alerts as code ⭐ (10 minutes)
 Open [`manifests/20-rules.yaml`](manifests/20-rules.yaml): one `PrometheusRule` object. The Prometheus Operator loads it by itself; **no file to mount, no restart**. Read the four groups: `sli` (recording rules), `symptoms`, `slo` (burn rates), `capacity` (the cluster's view).
@@ -124,29 +127,86 @@ That is the whole GitOps idea: **the file is the truth**; change the file, apply
 4. The bridge: in a log line that has a `trace_id`, click it. Grafana jumps to **that exact request in Jaeger**. That is how you go from "something failed" to "*this* is where".
 
 ## 🔥 Step 5: the game day ⭐ (25 minutes)
-Now break it, five ways. Each incident is a **Helm release change**, so putting it back is one honest command.
-```bash
-./cicd-observability/projects/see-everything/scripts/gameday.sh list
-```
-| Incident | You cause it | The first signal | Kubernetes scenario it echoes |
-|---|---|---|---|
-| `errors` | a bad release: 30% of orders fail | 🔔 `OrderSLOFastBurn` email, error ratio up, error logs with trace ids | S5.4 the bad rollout |
-| `slow` | every order takes 800 ms | 🔔 `ChaiStallHighLatency`, p95 climbs, long bars in Jaeger | S5.2 slow start |
-| `crashloop` | a typo in config: Pods crash at start | 🔔 `ChaiStallPodRestarting`, `CrashLoopBackOff` | S1.3 the crash loop |
-| `bad-image` | a typo in the image tag | 🔔 `ChaiStallReplicasUnavailable`, `ImagePullBackOff` | S1.2 the image typo |
-| `outage` | replicas set to 0 | 🔔 `ChaiStallDown` (critical), requests drop to 0 | a Deployment scaled away |
+### 📖 The story
+It is 7 p.m. on the busiest evening. You are on call. Something is about to go wrong, and your job is to **see it before a customer calls**, find the cause, and fix it. Five different things can go wrong. Each one is one Helm change, so putting it back is always one honest command.
 
-Run **one at a time**, with the dashboard and the inbox (http://localhost:8025) open:
+### 🪟 What to open (once)
+1. Grafana → **Chai Stall: Service Overview** (refresh **5s**, range **15 minutes**).
+2. The inbox: http://localhost:8025.
+3. A terminal with the Pods: `kubectl -n stall-demo get pods -w`.
+4. A second terminal for the commands below.
+```bash
+./cicd-observability/projects/see-everything/scripts/gameday.sh list         # the five incidents
+```
+**Every incident is the same four steps:** ① cause it · ② watch the dashboard, the Pods and the inbox · ③ investigate with `kubectl` and the logs · ④ recover. Run **one at a time**, and finish ④ before the next.
+
 ```bash
 GD=./cicd-observability/projects/see-everything/scripts/gameday.sh
-$GD start errors                  # 1. cause it
-$GD watch OrderSLOFastBurn        # 2. waits until the alert FIRES and its email lands (about 4 minutes: it prints progress every 30 s)
-#    now investigate like on call: dashboard → logs → click a trace_id → helm history chai-stall -n stall-demo
-$GD recover                       # 3. one helm upgrade puts everything back; a [RESOLVED] email follows
 ```
-**Predict first**, for each: *which panel moves first? will users notice? which kubectl command would show the cause?* Notice `bad-image`: the old Pods keep serving (rolling update, `maxUnavailable: 0`), so **users feel nothing**, yet the alert still fires. That is why you alert on the cluster's view too, not only on customer pain.
 
-The runbook the emails link to: [`docs/runbook.md`](docs/runbook.md). After one incident, write a postmortem from [`docs/postmortem-template.md`](docs/postmortem-template.md).
+---
+### 🧪 5.1 `errors`: a bad release, 30% of orders fail
+**① Cause:** `$GD start errors`
+🔮 **Predict first:** will the Pods look broken? Which panel moves first?
+**② Watch:**
+- *Pods:* **nothing looks wrong**: `Running 1/1`, no restarts. The app is up, it just answers badly. That is why you need metrics.
+- *Dashboard:* the **Error ratio** panel climbs to about 30%; **Burn rate** and **Error budget** move.
+- *Inbox:* after about **4 minutes** an email whose subject starts `[FIRING:1] OrderSLOFastBurn`. To wait for it with progress every 30 s: `$GD watch OrderSLOFastBurn`.
+
+**③ Investigate like on call:**
+```bash
+helm history chai-stall -n stall-demo        # revision 2 "deployed", revision 1 "superseded": a release caused this
+```
+Grafana → Explore → Loki: `{service="chai-stall"} | json | level="error"`: the error lines, each with a `trace_id`; click one to jump into Jaeger.
+**④ Recover:** `$GD recover`. Within a minute or two the error ratio falls and a `[RESOLVED]` email follows.
+🧠 **Echoes S5.4.** *Metrics told you; `kubectl` alone would not have.*
+
+### 🧪 5.2 `slow`: every order takes 800 ms
+**① Cause:** `$GD start slow`
+🔮 **Predict:** errors? or something else?
+**② Watch:** *Pods:* all fine. *Dashboard:* the **latency p95** line jumps to about 0.8 s; the error ratio stays at 0. *Inbox:* `[FIRING:1] ChaiStallHighLatency` (it fires once the p95 stays above 0.5 s for 30 s; p95 is measured over 5 minutes, so allow a few minutes).
+**③ Investigate:** Jaeger http://localhost:16686 → service `chai-stall` → **Find Traces**: every order is a long bar. Open one: the time is spent inside the order itself, not in the network.
+**④ Recover:** `$GD recover`.
+🧠 **Echoes S5.2.** *Slow is not down: no error rate would ever have caught it.*
+
+### 🧪 5.3 `crashloop`: a typo in the config
+**① Cause:** `$GD start crashloop`
+🔮 **Predict:** do customers notice? (Think about `maxUnavailable: 0` from the rolling update.)
+**② Watch:** *Pods:* the two old Pods stay `Running` (the rolling update never removes a Ready Pod before its replacement is Ready) and **one new Pod** shows `CrashLoopBackOff` with the RESTARTS count climbing. *Dashboard:* customers are fine. *Inbox:* `[FIRING:1] ChaiStallPodRestarting`.
+**③ Investigate:**
+```bash
+kubectl -n stall-demo get pods                                         # find the crashing Pod's name
+kubectl -n stall-demo logs <the-crashing-pod> --previous | tail -5      # what it said before it died
+```
+The log names the bad value (`thirty-percent` is not a number).
+**④ Recover:** `$GD recover`. *Echoes S1.3.*
+
+### 🧪 5.4 `bad-image`: a typo in the image tag
+**① Cause:** `$GD start bad-image`
+🔮 **Predict:** do customers notice?
+**② Watch:** *Pods:* the new Pod is `ErrImagePull` then `ImagePullBackOff`; the old Pods keep serving. *Dashboard:* **nothing changes for customers**. *Inbox:* `[FIRING:1] ChaiStallReplicasUnavailable` (it waits 1 minute).
+**③ Investigate:** `kubectl -n stall-demo describe pod <the-new-pod> | tail -8` → `Failed to pull image "...:1.0.0-typo"`.
+**④ Recover:** `$GD recover`. *Echoes S1.2.*
+🧠 *Customers felt nothing, and the alert still fired.* That is why you alert on the **cluster's** view too, not only on customer pain.
+
+### 🧪 5.5 `outage`: replicas set to 0
+**① Cause:** `$GD start outage`
+🔮 **Predict:** how fast does the alert come, and why is it the only **critical** one?
+**② Watch:** `kubectl -n stall-demo get pods` says `No resources found`. Dashboard **Is it up?** goes to 0 and traffic to 0. Inbox: `[FIRING:1] ChaiStallDown` (30 seconds, severity critical).
+**③ Investigate:** `kubectl -n stall-demo get deploy chai-stall` shows `0/0`; `helm history chai-stall -n stall-demo` shows who scaled it.
+**④ Recover:** `$GD recover`.
+
+---
+### 📊 Fill in what you saw
+| Incident | Did customers notice? | First signal | How you found the cause |
+|---|---|---|---|
+| errors | | error ratio | `helm history` + logs |
+| slow | | latency p95 | Jaeger |
+| crashloop | | restarts | `logs --previous` |
+| bad-image | | unavailable replicas | `describe pod` |
+| outage | | up = 0 | `get pods` |
+
+The runbook the emails link to: [`docs/runbook.md`](docs/runbook.md). After one incident write a postmortem from [`docs/postmortem-template.md`](docs/postmortem-template.md).
 
 ## 🎯 Step 6: the error budget (10 minutes)
 The SLO says **99% of orders succeed**, so you may fail 1%. Start `errors` and read three panels: *Burn rate* (how many times faster than allowed), *Error budget remaining*, *Error ratio vs the SLO line*. At 30% failure the burn rate is ~30: the budget of a whole month is gone in about a day. That is why the fast-burn alert **pages**, and the slow-burn one only **emails**. Recover, then ask: *would you ship a risky release when the budget is nearly spent?*
