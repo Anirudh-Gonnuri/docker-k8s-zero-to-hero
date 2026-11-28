@@ -22,6 +22,7 @@ IMAGE_REPO=${IMAGE_REPO:-localhost:30500/chai-stall}
 ROUTE=${ROUTE:-chai}
 HELM_WAIT=${HELM_WAIT---wait --timeout 3m}     # tests may set HELM_WAIT="" to skip waiting
 HELM_TEST=${HELM_TEST:-1}
+PROD_REPLICAS=${PROD_REPLICAS:-3}               # Pods per colour: 3 so a release is VISIBLE (rolling 3->4->3, a real canary split). The PLATFORM decides this, not the app repo.
 CHAOS_ERROR_RATE=${CHAOS_ERROR_RATE:-0}
 CHAOS_LATENCY_MS=${CHAOS_LATENCY_MS:-0}
 CHECK_REQUESTS=${CHECK_REQUESTS:-100}
@@ -60,7 +61,7 @@ deploy_slot() {  # deploy_slot SLOT TAG [extra helm args...]
   say "helm upgrade $rel → image tag $tag"
   # shellcheck disable=SC2086
   helm upgrade --install "$rel" "$CHART" -n "$NS" -f "$CHART/values-prod.yaml" \
-    --set "slot=$slot" --set "image.repository=$IMAGE_REPO" --set "image.tag=$tag" \
+    --set "slot=$slot" --set "image.repository=$IMAGE_REPO" --set "image.tag=$tag" --set "replicaCount=$PROD_REPLICAS" \
     --set-string "chaos.errorRate=$CHAOS_ERROR_RATE" --set-string "chaos.latencyMs=$CHAOS_LATENCY_MS" \
     "$@" $HELM_WAIT || rc=$?
   if [ $rc -eq 0 ] && [ "$HELM_TEST" = 1 ]; then

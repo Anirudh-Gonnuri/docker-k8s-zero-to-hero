@@ -292,7 +292,7 @@ chai-blue-5987768b99-d4tnq   1/1  Running  chai-blue-f798c7db9-bwfhn     1/1  Ru
 chai-blue-5987768b99-sq67h   1/1  Running  chai-green-7bd9c65c57-whl89   1/1  Running
                                            chai-green-7bd9c65c57-x2xp8   1/1  Running
 ```
-(`chai-…-smoke   Completed` lines are the `helm test` runs: leave them.) Only 2 Pods per colour? Production is still on the old size: the **next release** makes it 3. **Which colour is live is NOT decided by this list:** the signboard (A3) tells you.
+(`chai-…-smoke   Completed` lines are the `helm test` runs: leave them.) Only 2 Pods per colour? That is a release from before the platform update: the **next release** creates 3 (the pipeline sets the size, you change nothing). If it still makes 2, refresh the platform scripts once: `git pull`, then `./cicd-observability/scripts/k8s-up.sh` (about a minute). **Which colour is live is NOT decided by this list:** the signboard (A3) tells you.
 
 **A2. Which version does each stall run?**
 ```bash
