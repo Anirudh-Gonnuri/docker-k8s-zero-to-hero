@@ -96,7 +96,8 @@ $S/ledger.sh backup          # a backup now (a Job made from the CronJob), and i
 $S/ledger.sh disaster        # "someone ran the wrong command": FLUSHALL. Count: 0.
 $S/ledger.sh restore         # stop the ledger, put the newest good backup back, start it, count
 ```
-The count returns to **1000**. Or run all of it as a drill that checks the number: `gameday.sh restore`.
+👀 **You should see**, in order: `✔ the ledger now holds 1000 orders (saved to disk)` after `seed`; after `disaster` the count is `0`; after `restore` `✔ the ledger is back, holding 1000 orders`. The count returns to **1000**. Or run all of it as a drill that checks the number: `gameday.sh restore`.
+🔙 **Nothing to undo:** the drill ends with the ledger restored. To start over: `$S/ledger.sh seed 1000`.
 Now think like the owner: the backup runs every 5 minutes, so you may lose **up to 5 minutes** of orders. That number is your **RPO**. The restore took about a minute: that is your **RTO**. Write both on the wall. Which one would you like to be smaller, and what would it cost? (Read [case file 2](docs/case-files.md): five backups, none restorable.)
 Open [`10-ledger.yaml`](manifests/10-ledger.yaml) and find the three safety habits: the backup **checks its own output**, the old copies are **pruned** (only the newest 5 stay), and `concurrencyPolicy: Forbid` **never runs two at once**.
 
@@ -108,6 +109,8 @@ $S/night-shift.sh run-down             # tonight's shutdown, NOW: dev goes to 0 
 $S/night-shift.sh status
 $S/night-shift.sh run-up               # tomorrow morning: back to what it was
 ```
+👀 **You should see:** `run-down` ends with `✔ night-shift-down finished`; `status` shows dev with **0** Pods ready; `run-up` brings it back to the number it remembered. `kubectl -n iac-dev get pods` lets you watch it with your own eyes.
+🔙 **Undo:** `$S/night-shift.sh run-up` (it remembers how many Pods each Deployment had).
 The cost report only works because **every workload carries `z2h/owner` and `z2h/cost-center` labels** (put there by Terraform, **required** by the admission policy): an unlabelled namespace is named in the report as *"nobody is billed"*. That is **FinOps** in one sentence: *make cost visible, give it a name, then automate the saving.*
 The night shift is a **CronJob in Indian time** (`timeZone: Asia/Kolkata`): 22:00 down, 07:00 up. Its permissions are **only** in `iac-dev` and `iac-staging`: `kubectl auth can-i patch deployments/scale -n iac-prod --as=system:serviceaccount:chai-ops:night-shift` says **no**, and the admission policy would refuse anyway. (The rupee rates are an illustrative rate card; change them with `--cpu-rate` and `--mem-rate`.)
 *Right-sizing:* once `metrics-server` has data, the report shows how much of the reserved CPU is **used**. Reserved but unused is money paid for nothing. Lower the requests, or let the autoscaler decide.

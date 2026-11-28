@@ -98,6 +98,9 @@ sed -i.bak 's/pods *= *6/pods = 8/' cloud-native-ops/projects/infra-factory/infr
 $TF dev plan          # "Plan: 0 to add, 1 to change": only the quota. Nothing else is touched.
 $TF dev apply
 ```
+👀 **You should see** `Plan: 0 to add, 1 to change, 0 to destroy` (only the quota), then after `apply`: `kubectl -n iac-dev get resourcequota environment-budget -o jsonpath='{.spec.hard.pods}'; echo` prints `8`.
+🔙 **Undo:** change `pods = 8` back to `pods = 6`, then `$TF dev plan` and `$TF dev apply`.
+
 **A hand-edit (ClickOps).** Someone "just fixes it quickly":
 ```bash
 kubectl -n iac-dev patch resourcequota environment-budget --type=merge -p '{"spec":{"hard":{"pods":"60"}}}'
