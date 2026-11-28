@@ -264,7 +264,9 @@ helm history chai-blue -n stall-prod                           # which revision 
 It is the night before Diwali. The chai stall has a new menu card and 2,000 customers arrive at 7 a.m. The owner must change the menu **while the stall is open**. There are four ways to do it, and each one is a different promise to the customer. You will release the same change four ways from Jenkins and **watch with `kubectl`** what each one does.
 
 ### 🧠 The idea: a strategy is only "which Pods run, and which weights"
-Production has **two stalls**, `chai-blue` and `chai-green` (two Helm releases, 2 Pods each). One signboard, the **HTTPRoute `chai`**, says what share of customers goes where: `blue=100 green=0`, or `60/40`, or `0/100`. Every strategy only changes what runs and the weights.
+Production has **two stalls**, `chai-blue` and `chai-green` (two Helm releases, **3 Pods each**). One signboard, the **HTTPRoute `chai`**, says what share of customers goes where: `blue=100 green=0`, or `60/40`, or `0/100`. Every strategy only changes what runs and the weights.
+
+> **Why 3 Pods per stall, not 1 or 2?** With one Pod a release is invisible: the number just jumps from "old" to "new". With three you can *see* it: rolling moves one Pod at a time (3 → 4 → 3 …), a blue/green flip moves all three customers' worth at once, and a canary really splits. (Production chart value: `replicaCount: 3` in `k8s/chart/chai-stall/values-prod.yaml`. Real production sizes this from load.) Your current production may still show 2 Pods: the **next release** makes it 3.
 
 | Way | In chai-stall words | Customers feel | Undo |
 |---|---|---|---|
@@ -293,7 +295,7 @@ chai-blue=100 chai-green=0
 ```
 (It may say `chai-blue=0 chai-green=100`: whichever served last. Below, "live" is the colour with 100, "idle" is the other.)
 
-> 💡 **Small laptop?** Blue/green and canary run 4 Pods at once. After an experiment, in Jenkins open **Operations → ops-retire → Build**: it scales the idle stall to 0 and gives the memory back.
+> 💡 **Small laptop?** Blue/green and canary run **6** Pods at once (they are tiny, but a 2 GB lab may struggle). After an experiment, in Jenkins open **Operations → ops-retire → Build**: it scales the idle stall to 0 and gives the memory back.
 
 **Every experiment is the same four steps:** ① pick the parameters in Jenkins and press **Build** · ② watch **Terminal A** (Pods) and **Terminal B** (customers) · ③ run the `kubectl` check shown · ④ undo.
 
@@ -302,7 +304,7 @@ chai-blue=100 chai-green=0
 **① Jenkins:** `STRATEGY=bluegreen` → **Build**.
 🔮 **Predict:** at the flip, does any customer fail? Do you see both versions at the same second?
 **② Watch:**
-- *Terminal A:* two new Pods `chai-green-…` go `0/1` → `1/1`, and a `chai-green-smoke` Pod ends `Completed` (that is `helm test`: the owner tasting the new stall's chai). The old `chai-blue-…` Pods **never move**.
+- *Terminal A:* three new Pods `chai-green-…` go `0/1` → `1/1`, and a `chai-green-smoke` Pod ends `Completed` (that is `helm test`: the owner tasting the new stall's chai). The old `chai-blue-…` Pods **never move**.
 - *Terminal B:* lines `chai-blue v1.0.N`, then, in one step, `chai-green v1.0.N+1`. No `✖ FAILED`.
 
 **③ Check:** run the signboard command: `chai-blue=0 chai-green=100`. Then `helm list -n stall-prod`: **both** releases are there, the old stall is still warm.
@@ -314,7 +316,7 @@ chai-blue=100 chai-green=0
 **① Jenkins:** `STRATEGY=rolling` → **Build**.
 🔮 **Predict:** do old and new versions answer together? Does anyone fail?
 **② Watch:**
-- *Terminal A:* a **third** Pod appears (`maxSurge 1`), becomes `1/1`, and only then an old Pod goes `Terminating` (`maxUnavailable 0`: a Ready Pod is never removed before its replacement is Ready). Then the next one the same way.
+- *Terminal A:* a **fourth** Pod appears (`maxSurge 1`: one extra at a time), becomes `1/1`, and only then an old Pod goes `Terminating` (`maxUnavailable 0`: a Ready Pod is never removed before its replacement is Ready). Then the next one the same way.
 - *Terminal B:* for a few lines you see **both** `chai-blue v1.0.N` and `chai-blue v1.0.N+1` mixed. No `✖ FAILED`.
 
 **③ Check:**
@@ -330,7 +332,7 @@ helm history chai-blue -n stall-prod                         # Helm's diary: sup
 **① Jenkins:** `STRATEGY=recreate` → **Build**.
 🔮 **Predict:** how many seconds will customers fail?
 **② Watch:**
-- *Terminal A:* both old Pods go `Terminating` **first**; only then do new Pods appear (`ContainerCreating` → `Running`).
+- *Terminal A:* all three old Pods go `Terminating` **first**; only then do new Pods appear (`ContainerCreating` → `Running`).
 - *Terminal B:* a run of `✖ FAILED` lines (this is the outage), then normal again on the new version.
 
 **③ Check:** count the `✖ FAILED` lines in Terminal B and multiply by half a second. **That is your outage.** Write it in the table at the end.
@@ -372,10 +374,10 @@ helm history chai-blue -n stall-prod       # a failed release shows "failed", th
 ### 📊 Fill in what you saw
 | Way | Customers who failed | Extra Pods while releasing | Undo |
 |---|---|---|---|
-| Blue/green | | +2 | instant (`ops-rollback`) |
-| Rolling | | +1 | a minute (`helm rollback`) |
+| Blue/green | | +3 | instant (`ops-rollback`) |
+| Rolling | | +1 (3 → 4 → 3 ...) | a minute (`helm rollback`) |
 | Recreate | | 0 | a minute |
-| Canary | | +2 | instant, or automatic if it fails the check |
+| Canary | | +3 | instant, or automatic if it fails the check |
 
 ### 🧠 Which would you choose? (answer first, then open)
 1. A tiny internal tool, 3 users, nobody cares for 30 seconds.
