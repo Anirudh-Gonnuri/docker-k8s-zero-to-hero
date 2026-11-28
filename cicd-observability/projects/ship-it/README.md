@@ -294,11 +294,11 @@ chai-blue-5987768b99-sq67h   1/1  Running  chai-green-7bd9c65c57-whl89   1/1  Ru
 ```
 (`chai-…-smoke   Completed` lines are the `helm test` runs: leave them.) Only 2 Pods per colour? Production is still on the old size: the **next release** makes it 3. **Which colour is live is NOT decided by this list:** the signboard (A3) tells you.
 
-**A2. The releases and their version.**
+**A2. Which version does each stall run?**
 ```bash
-helm list -n stall-prod
+kubectl -n stall-prod get deploy -o wide
 ```
-The `chai-blue` row shows the image tag it runs (look at `APP VERSION`, for example `1.0.2`).
+Look at the **IMAGES** column: `localhost:30500/chai-stall:1.0.2` means **version 1.0.2**. (Do **not** read the version from `helm list`'s `APP VERSION` column: that is the chart's fixed number, always `1.0.0`.) 👉 **Write down:** blue runs ___, green runs ___.
 
 **A3. The signboard.** Who gets the customers?
 ```bash
@@ -316,7 +316,14 @@ version 1.0.2 · served by chai-blue-5987768b99-sq67h
 Press **refresh** a few times: the Pod name changes between the three blue Pods (that is the load balancing). Click **Order chai**: it shows `200 {"ok": true, ...}`.
 👉 **Write down:** live colour = ___ · version = ___. Keep this tab open: it is how you *feel* the release.
 
-**A5. Start the live views** (leave both running, each in its own terminal):
+**A5. Your "what changed?" check: use it after EVERY release.** It does not care which colour is live:
+```bash
+kubectl -n stall-prod get deploy -o wide                                                          # IMAGES column: the version each colour runs
+for c in blue green; do echo "== chai-$c"; helm history chai-$c -n stall-prod | tail -3; done     # newest UPDATED time = the colour that changed
+date                                                                                              # compare with UPDATED: did it happen just now?
+```
+
+**A6. Start the live views** (leave both running, each in its own terminal):
 ```bash
 kubectl -n stall-prod get pods -w                     # Terminal A: Pods appear, become Ready, disappear
 ```
@@ -341,6 +348,8 @@ while true; do kubectl -n stall-prod get httproute chai -o jsonpath='{range .spe
 
 5. Click **Build**. Then click the new build number (**#N**) in *Build History* and **Console Output** (or **Stage View**) to follow it.
 
+> ✅ **Did my build reach production?** Open the build's **Console Output**: the last lines say `✅ 1.0.N is live in stall-prod`. If the build is still running, or went red *before* the stage *Release to production*, **production did not change**, so there is nothing to see. And you do **not** need to change any code: every build gets a new number `1.0.N`, which makes a new image and a new release by itself.
+
 > ⏳ **Be patient: nothing changes in production for the first few minutes.** The build first tests, builds the image, scans it and deploys to *staging*. Production changes only in the **last stage, *Release to production***. Keep Terminals A and B and the browser tab ready for that moment. Build **#N** produces version **`1.0.N`**: that number is what you will see in the browser.
 
 ---
@@ -357,7 +366,8 @@ while true; do kubectl -n stall-prod get httproute chai -o jsonpath='{range .spe
 **Check after:**
 ```bash
 kubectl -n stall-prod get pods            # 3 chai-blue + 3 chai-green: both stalls exist (6 Pods)
-helm list -n stall-prod                   # chai-blue (old version) and chai-green (new version)
+kubectl -n stall-prod get deploy -o wide  # IMAGES: the IDLE colour you released to now runs the NEW version, the live one the old
+for c in blue green; do echo "== chai-$c"; helm history chai-$c -n stall-prod | tail -3; done   # a new revision on the colour that was idle
 ```
 **Undo (instant):** Jenkins home → **chai-stall → Operations → ops-rollback → Build with Parameters → Build**. Terminal B returns to `chai-blue=100 chai-green=0`; refresh the browser: *blue* again, no error.
 🧠 **Takeaway:** the new stall was started and tested **before** any customer saw it, and the old one is still warm for an instant undo. The price: **double the Pods** while both exist. Give the memory back: **Operations → ops-retire → Build with Parameters → Build** (scales the idle stall to 0).
@@ -374,10 +384,11 @@ helm list -n stall-prod                   # chai-blue (old version) and chai-gre
 
 **Check after:**
 ```bash
-kubectl -n stall-prod rollout history deploy/chai-blue      # one numbered revision per release (use chai-green if green is live)
-helm history chai-blue -n stall-prod                        # Helm's diary: superseded ... deployed
+kubectl -n stall-prod get deploy -o wide                                                          # IMAGES: the LIVE colour now runs the new version
+for c in blue green; do echo "== chai-$c"; helm history chai-$c -n stall-prod | tail -3; done     # a NEW revision appears on the LIVE colour only
 ```
-**Undo:** `helm rollback chai-blue -n stall-prod` (itself a rolling update: watch Terminal A).
+👀 **You should see:** rolling updates **the live colour in place**. If green is live, then `chai-green` has a new revision (`superseded` for the old one, `deployed` for the new) and `chai-blue` is **unchanged**. (That is why looking at the wrong colour shows "nothing happened".)
+**Undo:** `helm rollback chai-green -n stall-prod` (use `chai-blue` if blue is the live one): itself a rolling update, watch Terminal A.
 🧠 **Takeaway:** no extra stall and no downtime, but for a while **two versions answer at once**, and a bad version reaches **real customers** while it rolls out.
 
 ---
@@ -419,7 +430,7 @@ Same broken release (**tick `INJECT_BUG`**: 30% of orders fail) through three wa
 | **C** | `rolling`, `INJECT_BUG` | **red**: the release is rolled back | during the rollout the new Pods serve real customers: **some Order clicks show `500`** before the rollback |
 
 (Your numbers differ: about 30 of 100 is the point.)
-**Check after each run:** Terminal B (the signboard is back on the old colour), `helm list -n stall-prod`, and `helm history chai-blue -n stall-prod` (a failed release shows `failed`, then `rolled back` or `superseded`). **Clean up:** **Operations → ops-retire**.
+**Check after each run:** Terminal B (the signboard is back on the old colour), and the A5 check above (a failed release shows `failed`, then `rolled back` or `superseded`). **Clean up:** **Operations → ops-retire**.
 🧠 **Takeaway:** the earlier the check, the fewer customers are hurt. Blue/green checks *before* customers; canary on a *few*; rolling when *everyone* is already on it.
 
 ---
