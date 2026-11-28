@@ -207,6 +207,8 @@ Open the build page: **Build Artifacts → `build-info.json`** holds the version
 ## Phase 4: Ship a feature, test-first (25 min)
 The festival is coming: add **vada** (₹8). In **your** repo, the way a real team does: failing test first, then the code.
 
+> 📍 **Where the files are:** in **your** repo, `~/chai-stall` (made by `new-app-repo.sh` in Phase 2), **not** in the course folder. The app is `~/chai-stall/app/app.py` and its tests are in `~/chai-stall/app/tests/`. Every block below starts with `cd ~/chai-stall`, so you can paste it from any folder. Check: `ls ~/chai-stall/app/app.py` (if it says *No such file*, run `./cicd-observability/scripts/new-app-repo.sh` from the course folder first).
+
 **4a. 🔴 Red: push only the test.**
 ```bash
 cd ~/chai-stall
@@ -234,10 +236,13 @@ Nothing else to press: the **webhook** starts a build within seconds. Watch `kub
 
 **4b. 🟢 Green: make it pass.**
 ```bash
+cd ~/chai-stall
 sed -i.bak 's/"biscuit": 5}/"biscuit": 5, "vada": 8}/' app/app.py && rm app/app.py.bak
+grep -n '^MENU' app/app.py                                      # must now end with  "biscuit": 5, "vada": 8}
 python3 -m unittest discover -s app/tests 2>&1 | tail -3        # passes on your laptop first (skip if python3 is not installed)
 git commit -am "feat: add vada to the menu" && git push
 ```
+*(On macOS the `sed -i.bak ... && rm ...app.py.bak` form above works as written. If `grep` shows no `vada`, the edit did not apply: open `~/chai-stall/app/app.py` in any editor and add `, "vada": 8` inside the `MENU = {...}` line near the top.)*
 The build goes through to **Approval**. Press **Ship it**, then:
 ```bash
 curl -s -X POST 'localhost:8090/order?item=vada'               # {"ok": true, "item": "vada", "price_inr": 8, ...}
