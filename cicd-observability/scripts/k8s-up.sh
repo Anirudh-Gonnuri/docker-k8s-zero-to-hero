@@ -96,6 +96,8 @@ if [ "$WITH_GATEWAY" = 1 ]; then
   say "Gateway API controller (Envoy Gateway) and production's Gateway + HTTPRoute"
   "$COURSE_ROOT/scripts/install-gateway.sh"
   apply_quiet -f "$K8S_DIR/platform/prod-gateway.yaml"
+  # The signboard (weights) belongs to the pipeline: create it only the first time, or a re-run would send customers back to blue.
+  kubectl -n stall-prod get httproute chai >/dev/null 2>&1 || apply_quiet -f "$K8S_DIR/platform/prod-route.yaml"
 fi
 
 ok "Platform is up."

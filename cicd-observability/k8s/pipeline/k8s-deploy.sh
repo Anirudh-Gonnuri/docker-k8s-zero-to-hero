@@ -27,6 +27,7 @@ CHAOS_ERROR_RATE=${CHAOS_ERROR_RATE:-0}
 CHAOS_LATENCY_MS=${CHAOS_LATENCY_MS:-0}
 CHECK_REQUESTS=${CHECK_REQUESTS:-100}
 MAX_ERROR_PERCENT=${MAX_ERROR_PERCENT:-5}
+CANARY_SOAK=${CANARY_SOAK:-30}                  # seconds the canary serves its slice BEFORE the check, so a person can watch the split (0 = judge at once)
 
 say() { printf '\033[1;36m▶ %s\033[0m\n' "$*"; }
 ok()  { printf '\033[1;32m✔ %s\033[0m\n' "$*"; }
@@ -136,6 +137,7 @@ case "$cmd" in
     weights
     if [ "$WB" -gt 0 ] && [ "$WG" -gt 0 ]; then
       if [ "$WB" -lt "$WG" ]; then canary=blue; else canary=green; fi
+      if [ "$CANARY_SOAK" -gt 0 ]; then say "canary soak: the $WB/$WG split stays for $CANARY_SOAK s (refresh the app now: some customers see the new version)"; sleep "$CANARY_SOAK"; fi
       say "judging the canary chai-$canary on its own traffic"
       check_slot "$canary"
     else

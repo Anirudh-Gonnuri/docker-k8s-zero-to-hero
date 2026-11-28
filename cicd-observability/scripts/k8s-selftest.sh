@@ -45,7 +45,7 @@ seed_made_ci_cd() { jenkins_api GET 'job/chai-stall/api/json?tree=jobs[name]' | 
 ns_enforces_restricted() { [ "$(kubectl get ns stall-prod -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')" = restricted ]; }
 can() { [ "$(kubectl auth can-i "$@" --as=system:serviceaccount:cicd:jenkins-agent)" = yes ]; }
 cannot() { ! can "$@"; }
-root_pod_refused() { kubectl run rootpod --image=nginx -n stall-prod --dry-run=server 2>&1 | grep -q 'violates PodSecurity'; }
+root_pod_refused() { local out; out=$(kubectl run rootpod --image=nginx -n stall-prod --dry-run=server 2>&1) || true; grep -q 'violates PodSecurity' <<<"$out"; }   # capture first: grep -q closing the pipe early can SIGPIPE kubectl under pipefail
 
 
 say "1/6 Platform"
