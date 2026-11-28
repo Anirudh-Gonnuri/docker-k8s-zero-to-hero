@@ -56,7 +56,7 @@ flowchart LR
 | 2 | **Your repo → Git server → Jenkins** | a push reaches Jenkins; jobs are generated from Git | 10 m |
 | 3 | **The first green pipeline** | test → build → scan → push → staging → production | 25 m |
 | 4 | **Ship a feature, test-first** | a `git push` reaches production by itself | 25 m |
-| 5 | **Release four ways** | recreate, rolling, blue/green, canary + automatic rollback | 30 m |
+| 5 | **Release five ways, and measure it** | recreate, rolling, blue/green, canary + automatic rollback, with a scoreboard of what customers felt | 60 m |
 | 6 | **Break it on purpose** | seven gates, seven different failures | 30 m |
 | 7 | Extend the factory | your own check, button, stage | 20 m |
 | 8 | The same pipeline on GitHub Actions / GitLab CI | a second CI runs it | 30 m |
@@ -258,26 +258,167 @@ helm history chai-blue -n stall-prod                           # which revision 
 3. `git remote -v` must show `localhost:3001`; `./cicd-observability/scripts/forward.sh status` must show the Git server door open.
 </details>
 
-## Phase 5: Release four ways (30 min)
-Use **Build with Parameters**; set `REQUIRE_APPROVAL` off to move faster. Keep `kubectl -n stall-prod get pods -w` open in a terminal and **watch the Pods**: that is the strategy, made visible.
+## Phase 5: Release five ways, and measure what customers feel (60 min)
 
-| Try | Parameters | What you will see |
-|---|---|---|
-| **Blue/Green** | `STRATEGY=bluegreen` | the new version appears in the *idle* colour (`chai-green`), `helm test` passes, then the weights flip: `kubectl -n stall-prod get httproute chai -o jsonpath='{.spec.rules[0].backendRefs[*].weight}'` |
-| **Rolling** | `STRATEGY=rolling` | the live release is updated **in place**, Pod by Pod: a new Pod appears, becomes Ready, an old one terminates (`maxSurge 1, maxUnavailable 0`, Lab K06) |
-| **Recreate** | `STRATEGY=recreate` | **all** old Pods terminate first, then new ones start: **an outage**. Prove it: `while true; do curl -s -o /dev/null -w '%{http_code} ' localhost:8090/api/info; sleep 0.3; done` and count the non-200s |
-| **A good canary** | `STRATEGY=canary`, `CANARY_PERCENT=40` | 40% of traffic goes to the idle colour; the check judges *that colour's own* answers; the canary is **promoted** |
-| **A bad canary** | `STRATEGY=canary`, **`INJECT_BUG` ticked**, `CANARY_PERCENT=40` | the check reports ~30% errors, the pipeline **sets the weights back by itself** and the build is red |
+### 📖 The story
+It is the night before Diwali. The chai stall has a new menu card and 2,000 customers will arrive at 7 a.m. The owner has to swap the menu **while the stall is open**. There are five ways to do it, and each one is a different promise to the customer. Your job in this phase is not to "run a release". It is to **feel the difference**: for each way, you will see exactly what the customers saw, with numbers.
 
-For the bad canary read the console: `chai-green…: 12 failed of 40 requests = 30% (limit 5%)`, then `canary removed: 100% of traffic back to chai-blue`. Confirm:
+### 🧠 The idea: a deployment strategy is only "which weights, when"
+Production has **two stalls**, `chai-blue` and `chai-green` (two Helm releases, 2 Pods each). One signboard, the **HTTPRoute `chai`**, tells the Gateway what share of customers goes to each: `blue=100 green=0`, or `30/70`, or `0/100`. Every strategy below only changes **what runs** and **the weights**:
+
+| Way | Chai-stall picture | What the customer can feel | Undo |
+|---|---|---|---|
+| **Blue/green** | build a second stall next door, test it with the owner's own cup, then turn the signboard | nothing (the flip is one step) | turn the signboard back: instant |
+| **Rolling** | replace the cooks one at a time during service | old and new menu both answer for a while | `helm rollback` |
+| **Recreate** | close the stall, change everything, reopen | **the stall is closed** for some seconds | redeploy |
+| **Canary** | send 40 customers of 100 to the new stall and watch their faces | a few customers, only if the new menu is bad | weights back: instant |
+| **Bad release, caught** | same, but the new menu is broken | depends on the way: **that is the experiment** | automatic |
+
+### 🪟 Set up three windows (2 minutes, once)
+**Window 1: Jenkins.** Open http://localhost:8081 → **chai-stall → ci-cd → Build with Parameters**. Untick `REQUIRE_APPROVAL` so builds do not wait for you.
+**Windows 2 and 3: terminal**, in the course folder. Paste these two lines in each new terminal:
 ```bash
+D=./cicd-observability/k8s/pipeline/k8s-deploy.sh                 # the same script the Jenkins ops-* buttons run
+T=./cicd-observability/projects/ship-it/scripts/traffic.sh        # customers: orders chai, shows who served and who failed
+```
+- **Window 2** keeps this running: `kubectl -n stall-prod get pods -w` (the Pods are the strategy, made visible).
+- **Window 3** is for the traffic and the checks. Look at the start line first:
+```bash
+$D status
+```
+```
+traffic weights: blue=100 green=0          ← all customers go to blue
+NAME         NAMESPACE   REVISION  ...  chart          APP VERSION
+chai-blue    stall-prod  1         ...  chai-stall-... 
+```
+(You may see `blue=0 green=100`: whichever colour served last. The words below say "the live colour" and "the idle colour".) Production must answer: `curl -s localhost:8090/api/info`. (No answer? The doors are closed: `./cicd-observability/scripts/forward.sh start`.)
+
+> 💡 **Small laptop?** Blue/green and canary run **4** production Pods at once. After each experiment run `$D retire` (it scales the idle colour to 0 and gives the memory back).
+
+**How to run each experiment:** start **Window 3** with `$T 150` (150 seconds of customers), *then* press **Build** in Jenkins. A line prints every 3 seconds: who served, and how many orders failed. At the end you get a **scoreboard**.
+
+---
+### 🧪 5.1 Blue/green: the signboard flip
+**Build with:** `STRATEGY=bluegreen`.
+🔮 **Predict first:** at the moment of the flip, will any customer fail? Will you see both versions answering at the same second?
+👀 **Watch:**
+- *Window 2:* two new Pods `chai-green-…` go `0/1 → 1/1`, plus a `chai-green-smoke` Pod that ends `Completed` (that is `helm test`: the owner tasting the new stall's chai). The old `chai-blue-…` Pods **never move**.
+- *Window 3 (traffic):* many lines of `chai-blue v1.0.N`, then, in one step, `chai-green v1.0.N+1`. No line has both. `failed 0` all the way.
+
+✅ **Test it yourself:**
+```bash
+$D state                     # BLUE=0 GREEN=100   (it flipped)
+helm list -n stall-prod      # chai-blue AND chai-green exist: the old stall is still there
+```
+🔙 **Undo in one second** (this is the whole point of blue/green):
+```bash
+$D rollback                  # ✔ flipped back: 100% of traffic to chai-blue
+```
+Run the traffic window again while you do it: customers move back with **zero failures**.
+🧠 **Takeaway:** the new version was proven *before* any customer saw it, and the old one is still warm. The price: **double the Pods** while both exist.
+
+---
+### 🧪 5.2 Rolling: replace the cooks one at a time
+**Build with:** `STRATEGY=rolling`.
+🔮 **Predict:** will both versions answer at the same time? Will anyone fail?
+👀 **Watch:**
+- *Window 2:* a third Pod appears (`maxSurge 1`), becomes `1/1`, and only then an old Pod goes `Terminating` (`maxUnavailable 0`: a Ready Pod is never removed before its replacement is Ready). Then the second old Pod the same way.
+- *Window 3:* for a few lines you see **both** `chai-blue v1.0.N` and `chai-blue v1.0.N+1` on the *same* line: old and new menu answering together. `failed 0`.
+
+✅ **Test:**
+```bash
+kubectl -n stall-prod rollout history deploy/chai-blue     # revisions: every release is a numbered revision
+helm history chai-blue -n stall-prod                       # Helm's own diary: deployed, superseded, deployed
+```
+🔙 **Undo:** `helm rollback chai-blue -n stall-prod` (a *new* rolling update back to the previous revision, so it takes the same minute).
+🧠 **Takeaway:** no extra Pods and no downtime, but for a while **two versions are live**: your app must be fine with that (database changes especially). And the bad version reaches **real customers** while it is being rolled out.
+
+---
+### 🧪 5.3 Recreate: close the stall
+**Build with:** `STRATEGY=recreate`.
+🔮 **Predict:** how many seconds will customers fail? Which Pod state will you see?
+👀 **Watch:**
+- *Window 2:* both old Pods go `Terminating` **first**; only then new Pods appear (`ContainerCreating → Running`).
+- *Window 3:* a block of lines with `failed 10` (every order fails) and no version served, then normal again on the new version.
+
+✅ **Test:** read the **scoreboard**: `✖ about N seconds of trouble`. That number is the outage. Write it down: you will compare it in the table below.
+🧠 **Takeaway:** the simplest, cheapest, and the only way here with a **guaranteed outage**. It is right when two versions *cannot* run together (a one-time data migration, a dev environment). It is wrong for a stall that is open.
+
+---
+### 🧪 5.4 Canary, good: ask 40 customers first
+**Build with:** `STRATEGY=canary`, `CANARY_PERCENT=40`.
+🔮 **Predict:** what share of customers get the new version? For how long? What happens after the health check?
+👀 **Watch:**
+- *Jenkins console:* `canary: deploying 1.0.N to chai-green and sending 40% of traffic to it`, then `judging the canary chai-green on its own traffic`, then `...: 0 failed of 100 requests = 0% (limit 5%)`, then `promoted: 100% of traffic to chai-green`.
+- *Window 3:* for roughly 20 to 40 seconds about **4 of every 10** lines' customers are served by `chai-green` and the rest by `chai-blue`; then all `chai-green`.
+
+✅ **Test:** the pipeline judges the canary by sending 100 orders **straight to the new stall** (not through the signboard), so even a 40% canary is judged on its own answers. Look at what it did: `$D state` after the build (`BLUE=0 GREEN=100`).
+🧠 **Takeaway:** the change was shown to a *slice* of customers first and **checked by a machine**, not by a human watching a graph.
+
+---
+### 🧪 5.5 Canary, bad: the new menu is broken
+**Build with:** `STRATEGY=canary`, `CANARY_PERCENT=40`, **tick `INJECT_BUG`** ("30% of orders fail").
+🔮 **Predict:** how many of *all* customers fail during the canary? (40% of customers see the new stall; 30% of those orders fail.) What does the pipeline do by itself?
+👀 **Watch:**
+- *Jenkins console:* `...: 31 failed of 100 requests = 31% (limit 5%)`, then `canary removed: 100% of traffic back to chai-blue`, then **red**: `The canary failed its health check: rolled back automatically.` (Your numbers differ: about 30 of 100.)
+- *Window 3:* a short stretch with a few `failed` orders (about 12% of orders in that window), then back to 100% the old version.
+
+✅ **Test:**
+```bash
+$D state                                                    # BLUE=100 GREEN=0 : the signboard went back by itself
+helm list -n stall-prod                                     # BOTH releases still exist: the bad one has no customers
 kubectl -n stall-prod get httproute chai -o jsonpath='{range .spec.rules[0].backendRefs[*]}{.name}={.weight} {end}'; echo
-helm list -n stall-prod                                      # both releases exist; only one gets traffic
+```
+🧹 **Clean up the bad stall:** `$D retire` (scales the idle colour to 0).
+🧠 **Takeaway:** a bug reached about **1 customer in 8** for under a minute and then **a machine undid it**. Compare that with the next two.
+
+---
+### 🧪 5.6 The same bug, two other ways (the experiment that matters)
+Repeat the bug, this time with **`STRATEGY=bluegreen` + `INJECT_BUG`**, then with **`STRATEGY=rolling` + `INJECT_BUG`**. Run `$T 150` each time.
+
+| Way + the bug | What the customers saw (your scoreboard) | Why |
+|---|---|---|
+| **blue/green** | `failed 0`: the build is red with `chai-green fails its health check: NOT flipping traffic (production is unchanged)` | the new stall is tested **before** the signboard turns: no customer ever reached it |
+| **rolling** | errors in the traffic window while the rollout runs; the build then goes red and rolls back | the new Pods take **real customers** as soon as they are Ready, so the bug is already live while the pipeline is still checking |
+
+✅ **Test:** after each run `$D state` and `helm history chai-blue -n stall-prod` (a failed release shows `failed` then `rolled back` or `superseded`). Which gate stopped it, and when? Read the Jenkins console's first red stage.
+
+---
+### 📊 Fill in the scoreboard (this is the point of the phase)
+| Way | Customers who failed (from your scoreboard) | Extra Pods while releasing | Undo speed |
+|---|---|---|---|
+| Blue/green | ___ | +2 | instant (`$D rollback`) |
+| Rolling | ___ | +1 | a minute (`helm rollback`) |
+| Recreate | ___ (the outage) | 0 | a minute |
+| Canary (good) | ___ | +2 | instant |
+| Canary (bad) | ___ (a few) | +2 | **automatic** |
+| Blue/green (bad) | ___ (0) | +2 | **automatic**, never flipped |
+| Rolling (bad) | ___ | +1 | automatic, but **after** customers saw it |
+
+### 🧠 Which would you choose? (answer before opening)
+1. A tiny internal tool, 3 users, nobody cares for 30 seconds.
+2. A payment page on festival day. Memory is no problem.
+3. A big change where you are not sure it is good, and you have lots of customers.
+4. A database migration that old code cannot read.
+<details><summary>Check your answers</summary>
+
+1. **Recreate**: simplest and cheapest. 2. **Blue/green**: the flip is invisible and undo is instant. 3. **Canary**: let a few customers and a machine find the problem first. 4. **Recreate** (or a planned maintenance window): two versions must never run together.
+</details>
+
+### 🔧 Manual control and the 30-second reading
+The Jenkins **Operations** buttons (`ops-status`, `ops-state`, `ops-promote`, `ops-rollback`, `ops-retire`) run the same actions you used above (`$D status|state|promote|rollback|retire`) as the pipeline's own ServiceAccount. **Read [`k8s-deploy.sh`](../../k8s/pipeline/k8s-deploy.sh) once** (about 190 lines of `helm` and `kubectl`): you now know what every branch does. There is no magic in a deployment strategy: it is **which weights, when**.
+
+### ✅ Check yourself
+```bash
 ./cicd-observability/projects/ship-it/scripts/verify.sh 5
 ```
-Use the **ops-\* buttons** (Jenkins → chai-stall → **Operations**) for manual control: `ops-status`, `ops-rollback`, `ops-promote`, `ops-retire` (scale the idle colour to 0). They run [`k8s/pipeline/k8s-deploy.sh`](../../k8s/pipeline/k8s-deploy.sh) as the pipeline's own ServiceAccount.
+It wants at least two image versions built, at least one **failed** build (you made several on purpose), and prints your production releases and the current weights.
 
-**Read the script once** (about 190 lines of `helm` and `kubectl`): *every* strategy is a handful of Kubernetes commands you already know. There is no magic in a deployment strategy: it is **which weights, when**.
+### 🧹 Clean up this phase
+```bash
+$D retire                  # give the idle stall's memory back
+$D state                   # one colour has 100: production is healthy
+```
 
 ## Phase 6: Break it on purpose (30 min)
 A pipeline you have never seen *fail* is a pipeline you do not trust. Break it, one way at a time, in `~/chai-stall`, watch the right gate stop it, then undo with `git revert --no-edit HEAD && git push`.
