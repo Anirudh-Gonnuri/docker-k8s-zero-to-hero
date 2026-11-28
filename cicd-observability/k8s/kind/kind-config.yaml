@@ -1,0 +1,12 @@
+# The local cluster for ALL course projects (made by cicd-observability/scripts/local-cluster.sh up).
+# One node on purpose: it uses the least memory, and Kubernetes lets Pods run on a single control-plane node.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: z2h
+nodes:
+  - role: control-plane
+# Ship It pushes images to an in-cluster registry (NodePort 30500) and the node pulls them from "localhost:30500" over plain HTTP.
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry.mirrors."localhost:30500"]
+      endpoint = ["http://localhost:30500"]
