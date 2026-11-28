@@ -95,7 +95,7 @@ It takes 5 to 10 minutes (images, Jenkins plugins). While you wait, read what it
 | `registry.yaml` | the image registry (PVC + two Services: cluster DNS and NodePort 30500) | K05, K10 |
 | `gitea.yaml` | a Git server for *your* app repo | K04 |
 | `jenkins-values.yaml` | Jenkins by Helm: **configured as code**, secrets from a Secret | K19, K20 |
-| `prod-gateway.yaml` | production's `Gateway` + `HTTPRoute` | K12 |
+| `prod-gateway.yaml`, `prod-route.yaml` | production's `Gateway`, and its `HTTPRoute` signboard (created once; a re-run never touches the weights) | K12 |
 
 ### Look around (10 min): the cluster tells you everything
 ```bash
@@ -316,12 +316,18 @@ version 1.0.2 · served by chai-blue-5987768b99-sq67h
 Press **refresh** a few times: the Pod name changes between the three blue Pods (that is the load balancing). Click **Order chai**: it shows `200 {"ok": true, ...}`.
 👉 **Write down:** live colour = ___ · version = ___. Keep this tab open: it is how you *feel* the release.
 
-**A5. Your "what changed?" check: use it after EVERY release.** It does not care which colour is live:
+**A5. Your "what changed?" check: use it after EVERY release.** It does not care which colour is live. Three commands, one at a time:
 ```bash
-kubectl -n stall-prod get deploy -o wide                                                          # IMAGES column: the version each colour runs
-for c in blue green; do echo "== chai-$c"; helm history chai-$c -n stall-prod | tail -3; done     # newest UPDATED time = the colour that changed
-date                                                                                              # compare with UPDATED: did it happen just now?
+kubectl -n stall-prod get deploy -o wide
 ```
+✔ The **IMAGES** column is the version each colour runs. ✖ Nothing new? → the build did not reach *Release to production*: read the build's Console Output.
+```bash
+helm history chai-blue -n stall-prod | tail -3
+```
+```bash
+helm history chai-green -n stall-prod | tail -3
+```
+✔ The newest **UPDATED** time (compare with `date`) is the colour that changed; its newest row says `deployed`. ✖ Neither moved → see the ✖ above.
 
 **A6. Start the live views** (leave both running, each in its own terminal):
 ```bash
@@ -367,7 +373,7 @@ while true; do kubectl -n stall-prod get httproute chai -o jsonpath='{range .spe
 ```bash
 kubectl -n stall-prod get pods            # 3 chai-blue + 3 chai-green: both stalls exist (6 Pods)
 kubectl -n stall-prod get deploy -o wide  # IMAGES: the IDLE colour you released to now runs the NEW version, the live one the old
-for c in blue green; do echo "== chai-$c"; helm history chai-$c -n stall-prod | tail -3; done   # a new revision on the colour that was idle
+helm history chai-green -n stall-prod | tail -3   # a new revision on the colour that was idle (run it for chai-blue too if blue was the idle one)
 ```
 **Undo (instant):** Jenkins home → **chai-stall → Operations → ops-rollback → Build with Parameters → Build**. Terminal B returns to `chai-blue=100 chai-green=0`; refresh the browser: *blue* again, no error.
 🧠 **Takeaway:** the new stall was started and tested **before** any customer saw it, and the old one is still warm for an instant undo. The price: **double the Pods** while both exist. Give the memory back: **Operations → ops-retire → Build with Parameters → Build** (scales the idle stall to 0).
@@ -385,7 +391,7 @@ for c in blue green; do echo "== chai-$c"; helm history chai-$c -n stall-prod | 
 **Check after:**
 ```bash
 kubectl -n stall-prod get deploy -o wide                                                          # IMAGES: the LIVE colour now runs the new version
-for c in blue green; do echo "== chai-$c"; helm history chai-$c -n stall-prod | tail -3; done     # a NEW revision appears on the LIVE colour only
+helm history chai-green -n stall-prod | tail -3     # a NEW revision on the LIVE colour only (use chai-blue if blue is live)
 ```
 👀 **You should see:** rolling updates **the live colour in place**. If green is live, then `chai-green` has a new revision (`superseded` for the old one, `deployed` for the new) and `chai-blue` is **unchanged**. (That is why looking at the wrong colour shows "nothing happened".)
 **Undo:** `helm rollback chai-green -n stall-prod` (use `chai-blue` if blue is the live one): itself a rolling update, watch Terminal A.
@@ -413,7 +419,7 @@ while true; do curl -sf -m 2 localhost:8090/api/info | sed -E 's/.*"version": "(
 
 **Watch it:**
 1. **Terminal A:** the idle colour's 3 Pods start (`1/1`), plus a smoke Pod `Completed`.
-2. **Jenkins console:** `canary: deploying 1.0.N to chai-green and sending 40% of traffic to it`, then a check sends 100 orders **straight to the new stall**: `...: 0 failed of 100 requests = 0% (limit 5%)`, then `promoted: 100% of traffic to chai-green`.
+2. **Jenkins console:** `canary: deploying 1.0.N to chai-green and sending 40% of traffic to it`, then `canary soak: the 60/40 split stays for 30 s (refresh the app now ...)` (the platform waits 30 seconds on purpose, so you can refresh), then a check sends 100 orders **straight to the new stall**: `...: 0 failed of 100 requests = 0% (limit 5%)`, then `promoted: 100% of traffic to chai-green`.
 3. **Terminal B:** `chai-blue=60 chai-green=40` for about 20 to 40 seconds, then `chai-blue=0 chai-green=100`.
 4. **Browser tab:** during the 40% window press **refresh** 10 times: about **4 of 10** say the new colour and version, the rest the old. Afterwards always the new one.
 

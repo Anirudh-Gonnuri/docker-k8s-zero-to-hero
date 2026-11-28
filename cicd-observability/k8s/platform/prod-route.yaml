@@ -1,0 +1,15 @@
+# Production's signboard: ONE HTTPRoute whose weights say which colour gets customers (blue/green and canary are just weights).
+# k8s-up.sh creates it ONLY IF IT IS MISSING: re-running the installer must never move live customers back to blue.
+# The pipeline changes the weights with `kubectl patch`; nothing else in the cluster moves.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: chai
+  namespace: stall-prod
+spec:
+  parentRefs:
+    - name: chai
+  rules:
+    - backendRefs:
+        - { name: chai-blue,  port: 80, weight: 100 }
+        - { name: chai-green, port: 80, weight: 0 }
