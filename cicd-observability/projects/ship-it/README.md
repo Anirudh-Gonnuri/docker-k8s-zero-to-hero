@@ -284,13 +284,15 @@ Open the doors first if you have not: `./cicd-observability/scripts/forward.sh s
 ```bash
 kubectl -n stall-prod get pods
 ```
+You will see one of two shapes. **Both are normal:**
 ```
-NAME                         READY   STATUS    RESTARTS   AGE
-chai-blue-5987768b99-8xk2d   1/1     Running   0          2h
-chai-blue-5987768b99-d4tnq   1/1     Running   0          2h
-chai-blue-5987768b99-sq67h   1/1     Running   0          2h
+First time (only blue exists):             After a few releases (both exist):
+chai-blue-5987768b99-8xk2d   1/1  Running  chai-blue-f798c7db9-4lb8f     1/1  Running
+chai-blue-5987768b99-d4tnq   1/1  Running  chai-blue-f798c7db9-bwfhn     1/1  Running
+chai-blue-5987768b99-sq67h   1/1  Running  chai-green-7bd9c65c57-whl89   1/1  Running
+                                           chai-green-7bd9c65c57-x2xp8   1/1  Running
 ```
-Three `chai-blue-…` Pods and no `chai-green-…`: blue is live, green does not exist yet. (Only 2 Pods? Production is still on the old size: the next release makes it 3.)
+(`chai-…-smoke   Completed` lines are the `helm test` runs: leave them.) Only 2 Pods per colour? Production is still on the old size: the **next release** makes it 3. **Which colour is live is NOT decided by this list:** the signboard (A3) tells you.
 
 **A2. The releases and their version.**
 ```bash
@@ -303,8 +305,9 @@ The `chai-blue` row shows the image tag it runs (look at `APP VERSION`, for exam
 kubectl -n stall-prod get httproute chai -o jsonpath='{range .spec.rules[0].backendRefs[*]}{.name}={.weight} {end}'; echo
 ```
 ```
-chai-blue=100 chai-green=0
+chai-blue=100 chai-green=0          (or)          chai-blue=0 chai-green=100
 ```
+The colour with **100** is **live**; the other is **idle**. 👉 **Write down: live = ___, idle = ___.** A release always goes to the *idle* stall first, then the signboard moves, so in the experiments below read "live" and "idle" as *your* colours (the examples use blue live and green idle: if yours is the other way round, swap the words).
 
 **A4. The real app, in your browser.** Open **http://localhost:8090** in a new tab. You see ☕ **Chai Stall** and a line:
 ```
@@ -342,7 +345,7 @@ while true; do kubectl -n stall-prod get httproute chai -o jsonpath='{range .spe
 
 ---
 ## 🧪 5.1 Blue/green: build the second stall, then turn the signboard
-**Do Part A first** (live = blue, version 1.0.2, in the example below).
+**Do Part A first.** (Examples below: blue live, green idle. Yours may be the other way round: swap the colour names.)
 **Part B with:** `STRATEGY=bluegreen`, `INJECT_BUG` off.
 🔮 **Predict:** at the moment of the flip, does the browser ever show an error? Will one refresh say *blue* and the very next say *green*?
 
