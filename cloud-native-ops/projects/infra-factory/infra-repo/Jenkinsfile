@@ -18,7 +18,7 @@ pipeline {
   parameters {
     choice(name: 'TARGET_ENV', choices: ['dev', 'staging', 'prod'], description: 'Which environment')
     choice(name: 'ACTION', choices: ['plan-and-apply', 'plan-only', 'drift-check', 'destroy'], description: 'plan-only changes nothing. drift-check fails the build if someone changed the cluster by hand.')
-    string(name: 'IMAGE_TAG', defaultValue: '1.0.0', description: 'The Chai Stall image version to run (never "latest": the policy refuses it)')
+    string(name: 'IMAGE_TAG', defaultValue: '1.5.0', description: 'The Chai Stall image version to run (never "latest": the policy refuses it)')
     booleanParam(name: 'REQUIRE_APPROVAL', defaultValue: true, description: 'Ask a human before applying. Always on for prod, whatever you tick.')
   }
 
@@ -32,7 +32,14 @@ pipeline {
       steps { container('jnlp') { checkout scm } }
     }
 
+    stage('First run') {
+      // Jenkins only learns the parameters by running the pipeline once. That run has none, so say so and finish green.
+      when { expression { !params.TARGET_ENV } }
+      steps { echo '👋 First run: the parameters are now registered. Nothing was changed. Click "Build with Parameters" in the left menu.' }
+    }
+
     stage('Who am I?') {
+      when { expression { params.TARGET_ENV } }
       steps {
         // The kubeconfig is built from this Pod's own ServiceAccount: Terraform gets exactly its permissions, nothing more.
         sh 'sh scripts/mk-kubeconfig.sh "$KUBECONFIG_PATH"'
@@ -40,6 +47,7 @@ pipeline {
     }
 
     stage('Format + validate') {
+      when { expression { params.TARGET_ENV } }
       steps { sh 'sh scripts/tf.sh "$TARGET_ENV" check' }
     }
 
@@ -102,7 +110,7 @@ pipeline {
   }
 
   post {
-    success { echo "✅ ${params.ACTION} on ${params.TARGET_ENV} finished." }
+    success { script { if (params.TARGET_ENV) { echo "✅ ${params.ACTION} on ${params.TARGET_ENV} finished." } } }
     failure { echo '❌ Read the first red stage. A policy denial names the rule; a plan error names the resource; a drift failure shows the diff.' }
   }
 }
