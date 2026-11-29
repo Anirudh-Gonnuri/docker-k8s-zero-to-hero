@@ -1,0 +1,21 @@
+# TASK 3: application configuration, kept OUTSIDE the image so it can change without rebuilding anything.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: webapp-config
+  namespace: assessment
+data:
+  # three plain settings, injected as environment variables
+  APP_NAME: "Chai Stall Web"
+  APP_ENV: "assessment"
+  WELCOME_MESSAGE: "Welcome to the Chai Stall"
+  # one whole file, injected as a file. The nginx image fills ${...} from the environment at start-up
+  # (it does this for every *.template file in /etc/nginx/templates), so the page below shows the settings above.
+  default.conf.template: |
+    server {
+      listen 80;
+      location / {
+        default_type text/plain;
+        return 200 "${APP_NAME}: ${WELCOME_MESSAGE} (env=${APP_ENV})\n";
+      }
+    }

@@ -1,0 +1,60 @@
+# The Kubernetes assessment reference: build it on a real kind cluster, break it, fix it, clean it up.
+name: Kubernetes assessment
+on:
+  push:
+    paths: ['kubernetes/assessment/**', '.github/workflows/assessment-ci.yml']
+  pull_request:
+    paths: ['kubernetes/assessment/**', '.github/workflows/assessment-ci.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assessment-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assessment:
+    name: tasks 1 to 7 on a real cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1.12.0
+        with:
+          cluster_name: assessment
+      - name: build everything and verify (run.sh ends with verify.sh --wait 150)
+        run: ./kubernetes/assessment/scripts/run.sh
+      - name: "Task 7, fault 1: a typo in the image must be DETECTED, then fixed"
+        run: |
+          A=./kubernetes/assessment/scripts
+          $A/break.sh image
+          sleep 20
+          if $A/verify.sh; then echo "verify.sh should have failed with the broken image"; exit 1; fi
+          kubectl -n assessment get pods
+          $A/fix.sh image
+          $A/verify.sh
+      - name: "Task 7, fault 2: a wrong Service selector must be DETECTED, then fixed"
+        run: |
+          A=./kubernetes/assessment/scripts
+          $A/break.sh selector
+          if $A/verify.sh; then echo "verify.sh should have failed with the broken selector"; exit 1; fi
+          kubectl -n assessment get endpoints webapp
+          $A/fix.sh selector
+          $A/verify.sh
+      - name: evidence file is produced
+        run: |
+          ./kubernetes/assessment/scripts/evidence.sh
+          test -s kubernetes/assessment/evidence/outputs.txt
+      - name: diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get all,cm,secret -A | head -60 || true
+          kubectl -n assessment describe pods | tail -60 || true
+          kubectl -n assessment get events --sort-by=.lastTimestamp | tail -20 || true
+      - name: "clean up (twice: it must be safe to repeat)"
+        if: always()
+        run: |
+          ./kubernetes/assessment/scripts/cleanup.sh -y
+          ./kubernetes/assessment/scripts/cleanup.sh -y

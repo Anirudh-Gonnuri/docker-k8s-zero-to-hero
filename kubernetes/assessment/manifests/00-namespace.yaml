@@ -1,0 +1,7 @@
+# A separate room for the whole assessment: everything lives here, and deleting this one namespace removes it all.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: assessment
+  labels:
+    purpose: kubernetes-practical-assessment

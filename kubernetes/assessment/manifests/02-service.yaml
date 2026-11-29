@@ -1,0 +1,16 @@
+# TASK 2: one stable address (and load balancing) in front of the Pods.
+apiVersion: v1
+kind: Service
+metadata:
+  name: webapp
+  namespace: assessment
+  labels:
+    app: webapp
+spec:
+  type: ClusterIP            # reachable inside the cluster; we open it on your laptop with port-forward
+  selector:
+    app: webapp              # send customers to Pods with THIS label (must match the Deployment's Pod label)
+  ports:
+    - name: http
+      port: 80               # the Service's own port
+      targetPort: 80         # the container's port
