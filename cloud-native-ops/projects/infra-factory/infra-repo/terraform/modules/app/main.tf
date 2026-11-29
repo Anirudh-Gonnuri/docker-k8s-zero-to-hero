@@ -33,4 +33,10 @@ resource "helm_release" "chai_stall" {
     serviceMonitor      = { enabled = var.monitoring, interval = "10s", labels = { release = "kube-prometheus-stack" } }
     otlpEndpoint        = var.otlp_endpoint
   })]
+
+  # You apply from your laptop (the course folder's chart) AND the pipeline applies from its own workspace (your repo's chart copy).
+  # Same chart, different FILE PATH. Without this, each side reports the other's path as "drift" and the drift check cries wolf.
+  lifecycle {
+    ignore_changes = [chart]
+  }
 }
