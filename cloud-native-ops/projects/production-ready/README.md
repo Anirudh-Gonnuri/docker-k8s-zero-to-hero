@@ -85,56 +85,110 @@ Four unsafe changes, four refusals:
 ✔ production scaled to zero (the one-typo outage): refused (production may not be scaled to zero ...)
 ```
 Read [`manifests/00-policies.yaml`](manifests/00-policies.yaml). Each rule is **one line of CEL** plus a message a human can act on. They are **built into Kubernetes** (`ValidatingAdmissionPolicy`, 1.30+): nothing to install, and they bind **only** to namespaces with a `z2h/owner` label, so your other labs are never affected.
-**Roll a rule out the grown-up way:** change one binding's `validationActions: [Deny]` to `[Warn, Audit]`, apply, and run the failing command again: the change **goes through**, with a visible warning. That is how you introduce a rule without breaking everyone's Monday. Put it back to `[Deny]` when you are done.
+**Roll a rule out the grown-up way** (warn first, enforce later). Right now this is refused:
+```bash
+kubectl -n iac-dev create deployment novtag --image=nginx --dry-run=server
+```
+✔ `error: failed to create deployment ... denied request: every image needs a version tag`. Switch that one rule from *Deny* to *Warn + Audit*:
+```bash
+kubectl patch validatingadmissionpolicybinding z2h-image-needs-a-version --type=merge -p '{"spec":{"validationActions":["Warn","Audit"]}}'
+```
+Run the `kubectl ... create deployment novtag` line again. ✔ This time you see `Warning: Validation failed for ValidatingAdmissionPolicy 'z2h-image-needs-a-version'`: the rule **warns instead of refusing**. (The command can still end in an error from a *different* rule, `z2h-containers-need-resources`: that rule is still on Deny, which is the point: one rule at a time.) Put it back when you are done:
+```bash
+kubectl patch validatingadmissionpolicybinding z2h-image-needs-a-version --type=merge -p '{"spec":{"validationActions":["Deny"]}}'
+```
+✔ The `create deployment` line is refused by `z2h-image-needs-a-version` again. That is how you introduce a rule without breaking everyone's Monday.
 **Two locks on one door:** the plan-time check (conftest, Infra Factory Step 4) and this admission check protect the same things at different moments. The first is cheap and early; the second cannot be bypassed.
 
 ## 💾 Step 4: lose everything, get it back ⭐ (10 minutes)
+**1. The order book holds 1000 orders.**
 ```bash
-S=./cloud-native-ops/projects/production-ready/scripts
-$S/ledger.sh seed 1000       # the order book holds 1000 orders
-$S/ledger.sh backup          # a backup now (a Job made from the CronJob), and it CHECKS the file
-$S/ledger.sh disaster        # "someone ran the wrong command": FLUSHALL. Count: 0.
-$S/ledger.sh restore         # stop the ledger, put the newest good backup back, start it, count
+./cloud-native-ops/projects/production-ready/scripts/ledger.sh seed 1000
 ```
-👀 **You should see**, in order: `✔ the ledger now holds 1000 orders (saved to disk)` after `seed`; after `disaster` the count is `0`; after `restore` `✔ the ledger is back, holding 1000 orders`. The count returns to **1000**. Or run all of it as a drill that checks the number: `gameday.sh restore`.
-🔙 **Nothing to undo:** the drill ends with the ledger restored. To start over: `$S/ledger.sh seed 1000`.
+✔ `✔ the ledger now holds 1000 orders (saved to disk)`
+**2. A backup now** (a Job made from the CronJob; it also CHECKS the file).
+```bash
+./cloud-native-ops/projects/production-ready/scripts/ledger.sh backup
+```
+✔ `✔ backup ok: /backup/ledger-....rdb (228 bytes)`
+**3. "Someone ran the wrong command"** (`FLUSHALL`).
+```bash
+./cloud-native-ops/projects/production-ready/scripts/ledger.sh disaster
+```
+✔ `💥 the ledger was 1000 orders, now 0.`
+**4. Bring it back** (stops the ledger, puts the newest good backup in, starts it, counts).
+```bash
+./cloud-native-ops/projects/production-ready/scripts/ledger.sh restore
+```
+✔ `✔ the ledger is back, holding 1000 orders`. The count returns to **1000**. ✖ Not 1000? → `./cloud-native-ops/projects/production-ready/scripts/ledger.sh backups` lists the backups. Or run all four as a drill that checks the number: `./cloud-native-ops/projects/production-ready/scripts/gameday.sh restore`.
+🔙 **Nothing to undo:** the drill ends with the ledger restored. To start over: `./cloud-native-ops/projects/production-ready/scripts/ledger.sh seed 1000`.
 Now think like the owner: the backup runs every 5 minutes, so you may lose **up to 5 minutes** of orders. That number is your **RPO**. The restore took about a minute: that is your **RTO**. Write both on the wall. Which one would you like to be smaller, and what would it cost? (Read [case file 2](docs/case-files.md): five backups, none restorable.)
 Open [`10-ledger.yaml`](manifests/10-ledger.yaml) and find the three safety habits: the backup **checks its own output**, the old copies are **pruned** (only the newest 5 stay), and `concurrencyPolicy: Forbid` **never runs two at once**.
 
 ## 💸 Step 5: money and the night shift (10 minutes)
+**1. Who costs what.**
 ```bash
-S=./cloud-native-ops/projects/production-ready/scripts
-$S/cost-report.py                      # per cost centre: what each environment reserves, and what that would cost
-$S/night-shift.sh run-down             # tonight's shutdown, NOW: dev goes to 0 Pods (it remembers how many)
-$S/night-shift.sh status
-$S/night-shift.sh run-up               # tomorrow morning: back to what it was
+./cloud-native-ops/projects/production-ready/scripts/cost-report.py
+```
+✔ A table per cost centre (`cc-1042-chai`: `iac-dev` and `iac-prod`, with a ₹/month column) and a *Where the money can be saved* list.
+**2. Tonight's shutdown, NOW** (dev goes to 0 Pods and remembers how many it had).
+```bash
+./cloud-native-ops/projects/production-ready/scripts/night-shift.sh run-down
+```
+```bash
+./cloud-native-ops/projects/production-ready/scripts/night-shift.sh status
+```
+**3. Tomorrow morning** (back to what it was).
+```bash
+./cloud-native-ops/projects/production-ready/scripts/night-shift.sh run-up
 ```
 👀 **You should see:** `run-down` ends with `✔ night-shift-down finished`; `status` shows dev with **0** Pods ready; `run-up` brings it back to the number it remembered. `kubectl -n iac-dev get pods` lets you watch it with your own eyes.
-🔙 **Undo:** `$S/night-shift.sh run-up` (it remembers how many Pods each Deployment had).
+🔙 **Undo:** the `run-up` command above (it remembers how many Pods each Deployment had).
 The cost report only works because **every workload carries `z2h/owner` and `z2h/cost-center` labels** (put there by Terraform, **required** by the admission policy): an unlabelled namespace is named in the report as *"nobody is billed"*. That is **FinOps** in one sentence: *make cost visible, give it a name, then automate the saving.*
 The night shift is a **CronJob in Indian time** (`timeZone: Asia/Kolkata`): 22:00 down, 07:00 up. Its permissions are **only** in `iac-dev` and `iac-staging`: `kubectl auth can-i patch deployments/scale -n iac-prod --as=system:serviceaccount:chai-ops:night-shift` says **no**, and the admission policy would refuse anyway. (The rupee rates are an illustrative rate card; change them with `--cpu-rate` and `--mem-rate`.)
 *Right-sizing:* once `metrics-server` has data, the report shows how much of the reserved CPU is **used**. Reserved but unused is money paid for nothing. Lower the requests, or let the autoscaler decide.
 
 ## 📊 Step 6: are we getting better? DORA ⭐ (10 minutes)
-Ship a few changes first, so there is history. For example, from the Infra Factory:
+Ship a few changes first, so there is history. A deployment is one Helm revision, so it needs a **real change**: a new image version. Build it (about 1 minute), plan it, apply it:
 ```bash
-TF=./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh
-TF_VAR_image_tag=1.5.0 $TF prod plan && $TF prod apply     # a deployment is one Helm revision
+./cicd-observability/scripts/ensure-image.sh 1.5.1
+```
+```bash
+TF_VAR_image_tag=1.5.1 ./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh prod plan
+```
+✔ `Plan: 0 to add, 1 to change, 0 to destroy.` (only the image tag).
+```bash
+TF_VAR_image_tag=1.5.1 ./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh prod apply
+```
+```bash
 ./cloud-native-ops/projects/production-ready/scripts/dora.py --ns iac-prod --days 30
 ```
 ```
-  Deployment frequency   0.20 per day       high
-  Change failure rate    0%                 elite
+DORA metrics for chai-stall in iac-prod, last 30 days   (2 deployments)
+  Deployment frequency   0.07 per day            medium
+  Change failure rate    0%                  elite
   Time to restore        not enough data yet
 ```
-The four numbers research teams use to compare delivery performance:
+(Your numbers differ: they depend on how many releases the namespace has seen and how long ago.) The four numbers research teams use to compare delivery performance:
 | Metric | The question | Where we read it |
 |---|---|---|
 | **Deployment frequency** | how often do we ship? | Helm revisions per day |
 | **Lead time for changes** | commit → running in production | `--git ~/infra`: commit time to the next good deploy |
 | **Change failure rate** | how many deployments fail or are rolled back? | revisions with status `failed` or `Rollback` |
 | **Time to restore** | after a failure, how long until a good release runs? | failed revision → next good one |
-Break something on purpose to see the numbers move: `helm upgrade` with a broken value (HELM_DRIVER=configmap), then roll back, then run `dora.py` again. The bands (elite/high/…) are a **rough guide**; the habit that matters is looking at the **trend** every sprint. Frequent small changes make deploys safer, not riskier: that is the whole DORA finding.
+Break something on purpose to see the numbers move. A release that cannot start (the image tag does not exist), with a 40-second patience:
+```bash
+HELM_DRIVER=configmap helm upgrade chai-stall ./cicd-observability/k8s/chart/chai-stall -n iac-prod --reuse-values --set image.tag=1.5.99-nope --wait --timeout 40s
+```
+✔ `Error: UPGRADE FAILED: context deadline exceeded`. Now put it back (a rollback is the "restore"):
+```bash
+HELM_DRIVER=configmap helm rollback chai-stall -n iac-prod --wait
+```
+✔ `Rollback was a success!`
+```bash
+./cloud-native-ops/projects/production-ready/scripts/dora.py --ns iac-prod --days 30
+```
+✔ Measured here: `4 deployments`, `Change failure rate 50% low`, `Time to restore 44 seconds elite`. The bands (elite/high/…) are a **rough guide**; the habit that matters is looking at the **trend** every sprint. Frequent small changes make deploys safer, not riskier: that is the whole DORA finding.
 
 ## 🕵️ Step 7: how real companies fail ⭐ (15 minutes)
 Read [`docs/case-files.md`](docs/case-files.md): Knight Capital (one server on old code), GitLab (five backups, none restorable), Amazon S3 (one typo), Cloudflare (a rule that ate every CPU). For each, find the project's *lock* that practises the missing safeguard (`gameday.sh skew`, `restore`, `policy`, and the canary in Ship It). Then run the whole thing:
