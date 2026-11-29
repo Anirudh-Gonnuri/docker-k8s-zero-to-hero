@@ -44,7 +44,7 @@ MSG
 
 watch_alert() {
   local name=${1:?usage: gameday.sh watch ALERT} i ratio state
-  say "Waiting for $name to fire. Be patient: a release takes ~40 s to roll out, the 5-minute error window needs ~2.5 minutes of errors to cross its limit, then Prometheus evaluates every 30 s. Expect about 4 minutes."
+  say "Waiting for $name to fire. Be patient: the release rolls out in under a minute, then Prometheus checks every 30 s. Measured on a laptop: 1 to 3 minutes (the 'errors' alert needs about 3 because it averages over 5 minutes)."
   for i in $(seq 1 96); do                                        # up to 8 minutes
     prom_alert "$name" firing && break
     if [ $((i % 6)) -eq 0 ]; then                                  # every 30 s, say where we are

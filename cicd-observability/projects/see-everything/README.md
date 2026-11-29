@@ -191,9 +191,13 @@ Within a minute or two the error ratio falls and a `[RESOLVED]` email follows.
 **② Watch:** *Pods:* the two old Pods stay `Running` (the rolling update never removes a Ready Pod before its replacement is Ready) and **one new Pod** shows `CrashLoopBackOff` with the RESTARTS count climbing. *Dashboard:* customers are fine. *Inbox:* `[FIRING:1] ChaiStallPodRestarting`.
 **③ Investigate:**
 ```bash
-kubectl -n stall-demo get pods                                         # find the crashing Pod's name
-kubectl -n stall-demo logs <the-crashing-pod> --previous | tail -5      # what it said before it died
+kubectl -n stall-demo get pods
 ```
+✔ One new Pod shows `CrashLoopBackOff`; the two old ones stay `Running 1/1`.
+```bash
+kubectl -n stall-demo logs -l app.kubernetes.io/name=chai-stall --previous --tail=3 --prefix --ignore-errors
+```
+✔ You see `ValueError: could not convert string to float: 'thirty-percent'` for the crashing Pod. The `error: previous terminated container ... not found` lines belong to the two healthy Pods (they never crashed): ignore them. ✖ Nothing about `ValueError`? → wait 30 s (the Pod must have crashed once) and run it again.
 The log names the bad value (`thirty-percent` is not a number).
 **④ Recover** (terminal 2):
 ```bash
@@ -208,7 +212,11 @@ The log names the bad value (`thirty-percent` is not a number).
 ```
 🔮 **Predict:** do customers notice?
 **② Watch:** *Pods:* the new Pod is `ErrImagePull` then `ImagePullBackOff`; the old Pods keep serving. *Dashboard:* **nothing changes for customers**. *Inbox:* `[FIRING:1] ChaiStallReplicasUnavailable` (it waits 1 minute).
-**③ Investigate:** `kubectl -n stall-demo describe pod <the-new-pod> | tail -8` → `Failed to pull image "...:1.0.0-typo"`.
+**③ Investigate:**
+```bash
+kubectl -n stall-demo get events --field-selector reason=Failed --sort-by=.lastTimestamp
+```
+✔ `Failed to pull image "localhost:30500/chai-stall:1.0.0-typo" ... NotFound`, then `Error: ErrImagePull`, then `Error: ImagePullBackOff`.
 **④ Recover** (terminal 2):
 ```bash
 ./cicd-observability/projects/see-everything/scripts/gameday.sh recover
@@ -266,7 +274,7 @@ Pick one, do it with files in this folder, run `tests/run.sh` and `verify.sh`:
 ./cicd-observability/projects/see-everything/scripts/cleanup.sh              # removes everything this project added, AND Prometheus/Grafana
 ./cicd-observability/projects/see-everything/scripts/cleanup.sh --keep-monitoring   # keeps Prometheus/Grafana for the Kubernetes monitoring lab
 ```
-It waits until the namespaces are really gone and tells you if anything is still terminating. The registry and the inbox stay (other projects use them); `./cicd-observability/scripts/k8s-down.sh` removes those.
+It asks `Continue? [y/N]`: type `y` and press Enter (add `-y` to skip the question). It waits until the namespaces are really gone and tells you if anything is still terminating. The registry and the inbox stay (other projects use them); `./cicd-observability/scripts/k8s-down.sh` removes those.
 
 ## ✅ What you can now say in an interview
 *"I run Prometheus, Alertmanager, Grafana, Loki and Jaeger on Kubernetes with the Prometheus Operator. Rules, dashboards and datasources are code in git, unit-tested with promtool. I define SLOs with burn-rate alerts, and I practise incidents on purpose with a game day."*

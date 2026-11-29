@@ -2,6 +2,8 @@
 # run.sh: check and unit-test the alert rules. Needs Docker (for promtool) and python3 with PyYAML. No cluster.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
+python3 -c 'import yaml' 2>/dev/null || { echo "✖ python3 needs the PyYAML package to read the rules. Install it once:  python3 -m pip install --user pyyaml   (on macOS with Homebrew Python: python3 -m venv ~/z2h-venv && ~/z2h-venv/bin/pip install pyyaml, then run this with ~/z2h-venv/bin/python3 first on PATH)" >&2; exit 1; }
+docker info >/dev/null 2>&1 || { echo "✖ Docker is not running (promtool runs in a container). Start Docker Desktop and run this again." >&2; exit 1; }
 # Work in a private scratch folder that any user can read: the promtool container may run as a different user than you
 # (a locked-down umask or a root-owned folder gave "stat rules.generated.yml: permission denied").
 T=$(mktemp -d); chmod 755 "$T"
