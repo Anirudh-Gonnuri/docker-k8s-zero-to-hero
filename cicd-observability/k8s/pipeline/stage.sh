@@ -63,10 +63,16 @@ chart_check() {  # container: tools
 build() {  # container: kaniko (daemonless image build, no Docker socket)
   need TAG PUSH_REGISTRY
   mkdir -p out
-  /kaniko/executor --context="dir://$WS/app" --dockerfile="$WS/app/Dockerfile" \
-    --destination="$PUSH_REGISTRY/chai-stall:$TAG" --insecure \
-    --build-arg "APP_VERSION=$TAG" --cache=false \
-    --digest-file="$WS/out/digest.txt" --tar-path="$WS/out/image.tar"
+  # The base image is pulled from the internet (Docker Hub): a cut connection ("unexpected EOF") is the usual reason a build fails,
+  # and trying again almost always works. A real error (a typo in the Dockerfile) fails the same way three times, then stops.
+  for attempt in 1 2 3; do
+    /kaniko/executor --context="dir://$WS/app" --dockerfile="$WS/app/Dockerfile" \
+      --destination="$PUSH_REGISTRY/chai-stall:$TAG" --insecure \
+      --build-arg "APP_VERSION=$TAG" --cache=false \
+      --digest-file="$WS/out/digest.txt" --tar-path="$WS/out/image.tar" && break
+    [ "$attempt" = 3 ] && { echo "✖ the image build failed 3 times: read the error above"; return 1; }
+    echo "⚠ the image build failed (attempt $attempt of 3). A cut connection while pulling the base image is the usual reason: trying again in 5 s"; sleep 5
+  done
   chmod -R a+rX "$WS/out"        # Kaniko is root; the scanner and the later stages are not
 }
 

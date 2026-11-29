@@ -49,11 +49,11 @@ if phase 4; then echo "Phase 4: staging and production run the new version"
   [ -n "${ready// /}" ] && okc "ready replicas in production: $ready" || bad "no ready Pods in production" "kubectl -n stall-prod get pods"
 fi
 if phase 5; then echo "Phase 5: you have used the strategies"
-  n=$(kubectl -n cicd exec deploy/registry -- wget -qO- http://localhost:5000/v2/chai-stall/tags/list 2>/dev/null | grep -o '"1\.0\.[0-9]*"' | wc -l)
+  n=$(kubectl -n cicd exec deploy/registry -- wget -qO- http://localhost:5000/v2/chai-stall/tags/list 2>/dev/null | grep -o '"1\.0\.[0-9]*"' | wc -l | tr -d " ")
   [ "$n" -ge 2 ] && okc "at least two versions have been built ($n tags)" || bad "only $n image tag(s)" "run the pipeline a second time"
-  failed=$(jenkins_api GET "job/chai-stall/job/ci-cd/api/json?tree=builds[result]" 2>/dev/null | grep -o FAILURE | wc -l)
+  failed=$(jenkins_api GET "job/chai-stall/job/ci-cd/api/json?tree=builds[result]" 2>/dev/null | grep -o FAILURE | wc -l | tr -d " ")
   [ "$failed" -ge 1 ] && okc "you have seen a pipeline FAIL on purpose ($failed failed build(s))" || bad "no failed build yet" "run ci-cd with STRATEGY=canary and INJECT_BUG ticked"
-  hist=$(helm list -n stall-prod -q 2>/dev/null | wc -l); okc "helm releases in production: $hist ($(helm list -n stall-prod -q 2>/dev/null | tr '\n' ' '))"
+  hist=$(helm list -n stall-prod -q 2>/dev/null | wc -l | tr -d " "); okc "helm releases in production: $hist ($(helm list -n stall-prod -q 2>/dev/null | tr '\n' ' '))"
   echo "      traffic weights: $(kubectl -n stall-prod get httproute chai -o jsonpath='blue={.spec.rules[0].backendRefs[0].weight} green={.spec.rules[0].backendRefs[1].weight}' 2>/dev/null)"
 fi
 echo; [ $fails -eq 0 ] && echo "All checks for '$want' passed." || echo "$fails check(s) need attention."

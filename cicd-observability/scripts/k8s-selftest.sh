@@ -48,6 +48,15 @@ cannot() { ! can "$@"; }
 root_pod_refused() { local out; out=$(kubectl run rootpod --image=nginx -n stall-prod --dry-run=server 2>&1) || true; grep -q 'violates PodSecurity' <<<"$out"; }   # capture first: grep -q closing the pipe early can SIGPIPE kubectl under pipefail
 
 
+secret_scanner_catches_a_key() {  # run the platform's scanner INSIDE the build Pod's tools image (its grep is BusyBox: a flag it does not know once made the scan silently pass)
+  local img out
+  img=$(sed -n '/name: tools/,/image:/s/.*image: *//p' "$COURSE_ROOT/cicd-observability/projects/ship-it/app-repo/ci/pod.yaml" | head -1)
+  out=$( { printf '%s\n' 'mkdir -p /w/app && cd /w && cat > scan.sh <<"SCAN"'; cat "$K8S_DIR/pipeline/secret-scan.sh"; printf '%s\n' 'SCAN' 'echo "print(1)" > app/app.py; bash scan.sh app >/dev/null 2>&1 && echo CLEAN-OK'
+         printf '%s\n' 'echo "API_KEY = \"AKIAABCDEFGHIJKLMNOP\"" >> app/app.py; bash scan.sh app >/dev/null 2>&1 || echo LEAK-CAUGHT'; } \
+       | kubectl -n cicd run secscan-test --rm -i --restart=Never --image="$img" --command -- bash -s 2>/dev/null ) || true
+  grep -q CLEAN-OK <<<"$out" && grep -q LEAK-CAUGHT <<<"$out"
+}
+
 say "1/6 Platform"
 "$(dirname "$0")/k8s-up.sh" >/dev/null || die "k8s-up.sh failed: run it by hand to see why"
 "$(dirname "$0")/forward.sh" start >/dev/null 2>&1
@@ -56,6 +65,7 @@ check "namespaces enforce Pod Security restricted" ns_enforces_restricted
 check "the pipeline's ServiceAccount may deploy to stall-prod" can create deployments -n stall-prod
 check "...but not to kube-system (least privilege)" cannot create deployments -n kube-system
 check "Pod Security rejects a root Pod in production" root_pod_refused
+check "the secret scanner fails on a leaked key, inside the build image" secret_scanner_catches_a_key
 
 say "2/6 Your app repo → Git server → Jenkins"
 WORK=$(mktemp -d)/chai-stall
