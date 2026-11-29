@@ -1,0 +1,35 @@
+# TASK 1: run the web application with a Deployment (2 copies, restarted by Kubernetes if one dies).
+# The image is the "provided container image". This reference uses the public nginx web server: replace it with yours.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webapp
+  namespace: assessment
+  labels:
+    app: webapp
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: webapp            # the Deployment manages every Pod that carries this label
+  template:
+    metadata:
+      labels:
+        app: webapp          # ...and this is the label its Pods get (the Service will use it too)
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          ports:
+            - containerPort: 80
+          readinessProbe:    # a Pod gets customers only after this check passes
+            httpGet:
+              path: /
+              port: 80
+            periodSeconds: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi

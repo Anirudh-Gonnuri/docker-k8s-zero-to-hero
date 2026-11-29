@@ -329,6 +329,7 @@ Remove everything when you are done:
 | **Learn** a topic from zero | the lab (K00–K20), in order |
 | **Practise** it by fixing something broken | the matching scenarios: each lab ends with a "🔥 Now break it" list |
 | **Get fast at debugging** | the [scenarios](scenarios/README.md) on their own: every scenario has a diagram, a prediction step, a hint ladder, and a `./check.sh` |
+| **Prepare an assessment** (deploy a web app, expose it, ConfigMap, Secret, Job, CronJob, troubleshoot) | the worked reference in [assessment/](assessment/README.md): every task solved step by step, with scripts that check it |
 
 Lab numbers (K00–K20) and the scenarios (numbered `S1.1` to `S6.5` by section) are two separate lists, so a "K" always means a lab and an "S" always means a scenario.
 
