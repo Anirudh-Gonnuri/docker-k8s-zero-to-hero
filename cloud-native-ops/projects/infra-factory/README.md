@@ -218,6 +218,20 @@ When a build says **Input requested**, open the build, click **Apply**. Try thes
 | catch a hand-edit | run this first, then `ACTION=drift-check`: `kubectl -n iac-dev patch resourcequota environment-budget --type=merge -p '{"spec":{"hard":{"pods":"60"}}}'` | **red**; the log shows `"pods" = "60" -> "6"` and `• DRIFT: someone changed the cluster by hand`. Undo: run `plan-and-apply` (approve): the code wins |
 | a new version | first `./cicd-observability/scripts/ensure-image.sh 1.5.1` (about 1 minute), then `IMAGE_TAG=1.5.1` with `plan-and-apply` | green; check: `kubectl -n iac-dev get deploy chai-stall -o jsonpath='{.spec.template.spec.containers[0].image}'` prints `localhost:30500/chai-stall:1.5.1` |
 
+> 🔁 **Did you do Infra Factory before, so `~/infra` already exists?** `up.sh --pipeline` then says `~/infra already exists: skipping`, and your copy keeps its **old `Jenkinsfile`** (its first run ends red and its default image version may not exist) and the old chart-path setting (which makes the drift check cry wolf). Refresh the two files **without losing your other work** (this replaces any change you made to those two files yourself):
+> ```bash
+> cp ./cloud-native-ops/projects/infra-factory/infra-repo/Jenkinsfile ~/infra/Jenkinsfile
+> ```
+> ```bash
+> cp ./cloud-native-ops/projects/infra-factory/infra-repo/terraform/modules/app/main.tf ~/infra/terraform/modules/app/main.tf
+> ```
+> ```bash
+> git -C ~/infra commit -am "the course's newest Jenkinsfile and app module"
+> ```
+> ```bash
+> git -C ~/infra push
+> ```
+
 Read the pipeline: [`infra-repo/Jenkinsfile`](infra-repo/Jenkinsfile). It runs the **same** `scripts/tf.sh` you ran by hand, in a Pod whose identity is `terraform-runner`: [`platform/00-tfstate-and-runner.yaml`](platform/00-tfstate-and-runner.yaml) shows what it may and may not do (it can build namespaces; it **cannot** touch nodes or read Secrets elsewhere: `verify.sh` proves both). Change something in `~/infra`, `git commit`, `git push`, and run the job again: **change management with a trail**.
 
 **The image's life** is part of this loop too: *build* (Kaniko, in the Ship It project) → *tag* (a version, never `latest`) → *scan* (Trivy) → *deploy by tag* (this pipeline) → *roll back by tag* (put the old tag back in Git, run again).
@@ -238,7 +252,7 @@ Read the pipeline: [`infra-repo/Jenkinsfile`](infra-repo/Jenkinsfile). It runs t
 ./cloud-native-ops/projects/infra-factory/scripts/cleanup.sh              # destroys every environment THROUGH Terraform, then removes the state store and the runner's permissions
 ./cloud-native-ops/projects/infra-factory/scripts/cleanup.sh --keep-platform   # only the environments
 ```
-It checks that the namespaces are really gone. (`rm -rf ~/infra` removes your repo copy; the Git server's copy goes with `k8s-down.sh`.)
+It checks that the namespaces are really gone. (Your repo copy is the folder `~/infra`: delete it yourself with `rm -rf ~/infra` if you want; the Git server's copy goes with `./cicd-observability/scripts/k8s-down.sh`.)
 
 ## ✅ What you can now say in an interview
 *"I define environments as Terraform modules with per-environment variables and remote, locked state. Plans are saved, policy-checked with OPA/conftest, approved by a human and applied from a pipeline running under a least-privilege identity. I detect drift on a schedule."*
