@@ -159,6 +159,18 @@ In **iximuz Labs** use the lab's own port-exposing panel with the same port numb
 
 > Jenkins and Gitea were tested behind a proxy that changes the client address (current Jenkins no longer ties its CSRF token to the client address, so *Build Now* works behind a lab proxy without any special setting). A yellow "reverse proxy set up is broken" notice in Jenkins' bell menu can appear in a lab; it is cosmetic and can be dismissed. If a page loads but a button fails, tell us which one.
 
+> 🔁 **Did you do Ship It before, so `~/chai-stall` already exists?** `new-app-repo.sh` then stops with `✖ ... already exists` and your old copy keeps its **old `Jenkinsfile`** (the first run ends red; a newer one ends green). The pipeline *logic* needs no action: `./cicd-observability/scripts/k8s-up.sh` refreshes it for everyone. Only the `Jenkinsfile` is yours. To get the new one **without losing your other work**, paste these three lines (they replace any change you made to the Jenkinsfile yourself):
+> ```bash
+> cp ./cicd-observability/projects/ship-it/app-repo/Jenkinsfile ~/chai-stall/Jenkinsfile
+> ```
+> ```bash
+> git -C ~/chai-stall commit -am "Jenkinsfile: the course's newest"
+> ```
+> ```bash
+> git -C ~/chai-stall push
+> ```
+> Or start completely fresh: `./cicd-observability/projects/ship-it/scripts/cleanup.sh -y`, then Phase 1 again.
+
 > 📌 **Your app repo is not the course repo.** `new-app-repo.sh` made `~/chai-stall` and pushed it to the Git server *inside your cluster*. You commit and push **there**. No GitHub account, no tokens, and **nothing you do can touch the shared course repository.** (This also removes the old "which branch is Jenkins building?" confusion: Jenkins always builds `main` of `chai-stall`.)
 
 ```bash
@@ -771,10 +783,13 @@ Jenkins is one CI. Most teams today run **Git-hosted CI**. Follow [**C01**](../.
 ## Phase 9: Clean up (5 min)
 Want to **watch your releases on a dashboard and be paged when they fail**? Do [See Everything](../see-everything/README.md) *before* cleaning up.
 ```bash
-./cicd-observability/scripts/forward.sh stop
-./cicd-observability/scripts/k8s-down.sh
-rm -rf ~/chai-stall                  # your repo copy (optional)
+./cicd-observability/projects/ship-it/scripts/cleanup.sh
 ```
+It asks `Continue? [y/N]`: type `y` and press Enter (add `-y` to skip the question). ✔ It ends with `✔ Clean: nothing from Ship It is left in the cluster.` It removes Jenkins, the Git server, the registry, staging and production, **and** your folder `~/chai-stall`, but only if that folder really is your copy of the Chai Stall (it never touches another folder with that name). Safe to run twice. Want to keep your code? Add `--keep-repo`:
+```bash
+./cicd-observability/projects/ship-it/scripts/cleanup.sh --keep-repo
+```
+The mail catcher and Envoy Gateway stay (other projects use them): `kubectl delete ns mail envoy-gateway-system` removes those too.
 
 ---
 
