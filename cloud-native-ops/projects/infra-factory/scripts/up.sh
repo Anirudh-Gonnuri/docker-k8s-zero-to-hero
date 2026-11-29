@@ -62,10 +62,9 @@ fi
 
 cat <<MSG
 
-  Build your first environment, by hand (Lab O01):
-      TF=./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh
-      \$TF dev plan          # read it: Terraform tells you everything it WILL do
-      \$TF dev apply         # do exactly that
-      $HERE/scripts/verify.sh dev       # prove it
-  Remove everything again:  $HERE/scripts/cleanup.sh
+  Build your first environment, by hand (the README, Step 1, has the same lines):
+      ./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev plan      # read it: Terraform tells you everything it WILL do
+      ./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev apply     # do exactly that
+      ./cloud-native-ops/projects/infra-factory/scripts/verify.sh dev                  # prove it
+  Remove everything again:  ./cloud-native-ops/projects/infra-factory/scripts/cleanup.sh
 MSG

@@ -50,21 +50,22 @@ Then start it:
 ```
 It installs the `terraform` command if you do not have it (no sudo, SHA-256 checked), a light platform (image registry), builds the Chai Stall image **inside your cluster**, and creates the **state store** and the **runner's permissions**. It ends by checking itself. You want all ✔.
 
-Now give two long commands short names, so the steps stay short. **Paste these two lines in every new terminal** (they are forgotten when you close it):
-```bash
-TF=./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh
-VERIFY=./cloud-native-ops/projects/infra-factory/scripts/verify.sh
-```
-
 ## 🏗️ Step 1: your first environment, by hand ⭐ (10 minutes)
+**1. The drawing.**
 ```bash
-$TF dev plan          # 1. the drawing
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev plan
 ```
-Read it. Every `+` is something new. Count the lines at the bottom: *"Plan: 8 to add, 0 to change, 0 to destroy."* Which 8? *(a namespace, a quota, container defaults, two network rules, a role, a binding, the app.)*
+Read it. Every `+` is something new. ✔ The last line says `Plan: 8 to add, 0 to change, 0 to destroy.` Which 8? *(a namespace, a quota, container defaults, two network rules, a role, a binding, the app.)*
+**2. Build exactly that drawing.**
 ```bash
-$TF dev apply         # 2. build exactly that drawing
-$VERIFY dev           # 3. PROVE it: every line should be ✔
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev apply
 ```
+✔ The last line says `✔ applied`.
+**3. Prove it.**
+```bash
+./cloud-native-ops/projects/infra-factory/scripts/verify.sh dev
+```
+✔ Every line has a ✔ and the last says `✔ Everything checks out.` ✖ A line with ✖ names what is missing → run it again; if it stays, read [When something is not right](#-when-something-is-not-right).
 Look at what you built, with the tools you already know:
 ```bash
 kubectl get ns iac-dev --show-labels          # owner, cost-center, env: who answers, who pays (Lab K03)
@@ -85,54 +86,108 @@ helm ls -n iac-dev                            # empty? the release records are C
 **Look inside the notebook (state) and its lock:**
 ```bash
 kubectl -n tfstate get secret,lease           # tfstate-default-iac-dev  (the state)   lock-tfstate-default-iac-dev  (the lock)
-$TF dev status                    # every resource Terraform remembers
+```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev status
 ```
 Why a **module**? `environment` is written once and used for dev, staging and prod. Why a **Secret in the cluster** for state? A laptop file is lost with the laptop and cannot be locked; here it is shared, backed up with the cluster, and locked.
 
 ## ✏️ Step 3: change something safely, then catch a hand-edit ⭐ (10 minutes)
-**A planned change.** Give dev more room: open [`envs/dev.tfvars`](infra-repo/terraform/envs/dev.tfvars) (`cloud-native-ops/projects/infra-factory/infra-repo/terraform/envs/dev.tfvars`) in any editor and change `pods = 6` to `pods = 8`. Or in one command:
+**A planned change.** Give dev more room: the quota says `pods = 6`; make it 8. One command edits the file (and removes the backup copy `sed` makes):
 ```bash
-sed -i.bak 's/pods *= *6/pods = 8/' cloud-native-ops/projects/infra-factory/infra-repo/terraform/envs/dev.tfvars
+sed -i.bak 's/pods *= *6/pods = 8/' cloud-native-ops/projects/infra-factory/infra-repo/terraform/envs/dev.tfvars && rm cloud-native-ops/projects/infra-factory/infra-repo/terraform/envs/dev.tfvars.bak
 ```
 ```bash
-$TF dev plan          # "Plan: 0 to add, 1 to change": only the quota. Nothing else is touched.
-$TF dev apply
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev plan
 ```
-👀 **You should see** `Plan: 0 to add, 1 to change, 0 to destroy` (only the quota), then after `apply`: `kubectl -n iac-dev get resourcequota environment-budget -o jsonpath='{.spec.hard.pods}'; echo` prints `8`.
-🔙 **Undo:** change `pods = 8` back to `pods = 6`, then `$TF dev plan` and `$TF dev apply`.
+✔ `Plan: 0 to add, 1 to change, 0 to destroy.` and the only change is `"pods" = "6" -> "8"`: nothing else is touched.
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev apply
+```
+```bash
+kubectl -n iac-dev get resourcequota environment-budget -o jsonpath='{.spec.hard.pods}'; echo
+```
+✔ It prints `8`.
+🔙 **Undo** (the file goes back to what the course ships, then Terraform follows). Do this before the hand-edit below:
+```bash
+git checkout -- cloud-native-ops/projects/infra-factory/infra-repo/terraform/envs/dev.tfvars
+```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev plan
+```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev apply
+```
+✔ The quota prints `6` again (same `kubectl ... jsonpath` command as above).
 
 **A hand-edit (ClickOps).** Someone "just fixes it quickly":
 ```bash
 kubectl -n iac-dev patch resourcequota environment-budget --type=merge -p '{"spec":{"hard":{"pods":"60"}}}'
-$TF dev drift         # exit code 2 and a diff:   "pods" = "60" -> "8"
-$TF dev plan && $TF dev apply        # the blueprint wins; the hand-edit is undone
-$TF dev drift         # ✔ no drift
 ```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev drift
+```
+✔ A diff `"pods" = "60" -> "6"` and the line `• DRIFT: someone changed the cluster by hand`. The exit code is 2 (`echo $?` right after prints `2`).
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev plan
+```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev apply
+```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev drift
+```
+✔ `✔ no drift: the cluster matches the code` (exit code 0). The blueprint won; the hand-edit is undone.
 In real teams a scheduled job runs the drift check every night and tells a human. In Step 6 the pipeline has a `drift-check` action that does exactly this.
 
 ## 🛂 Step 4: the building inspector ⭐ (10 minutes)
 The rules are in [`policy/plan.rego`](infra-repo/policy/plan.rego): no namespace without an **owner** and **cost-center**, no image tagged `latest`, prod needs **≥ 2 replicas and a PodDisruptionBudget**, the autoscaler **ceiling is 10**. They read the plan as JSON:
 ```bash
-$TF dev plan
-$TF dev policy                  # the inspector reads the saved plan (uses Docker or conftest for you)
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev plan
 ```
-You should see `8 tests, 7 passed, 1 warning, 0 failures`. Now try to break the rules **in a throwaway experiment file** (nothing committed):
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev policy
+```
+✔ `8 tests, 7 passed, 1 warning, 0 failures` and `✔ the inspector approves the plan` (the warning is about tracing: fine). Now try to break the rules **in a throwaway experiment file** (nothing committed; `/tmp` is outside the repo):
 ```bash
 printf 'replicas = 1\nautoscaling = { enabled = true, min = 2, max = 20, cpu = 70 }\n' > /tmp/bad.tfvars
-EXTRA_VAR_FILE=/tmp/bad.tfvars $TF prod plan
-$TF prod policy
+```
+```bash
+EXTRA_VAR_FILE=/tmp/bad.tfvars ./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh prod plan
+```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh prod policy
 ```
 ```
-FAIL - ... production must run at least 2 replicas
 FAIL - ... autoscaling maxReplicas 20 is above the allowed 10
+FAIL - ... production must run at least 2 replicas
+8 tests, 5 passed, 1 warning, 2 failures, 0 exceptions
 ```
-**Nothing was built.** The inspector stopped it at the drawing. Also run the policy's own unit tests: `$TF dev policy-test`.
-Then add **your own rule**: for example *"a namespace named `iac-prod` must have a ResourceQuota with at least 4 pods"*. Write it, add a test, run both.
+✔ Two FAIL lines. **Nothing was built.** The inspector stopped it at the drawing. ✖ No FAIL? → did the `printf` line run? Check `cat /tmp/bad.tfvars`. Also run the policy's own unit tests:
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh dev policy-test
+```
+✔ `9 tests, 9 passed, 0 warnings, 0 failures`. Then add **your own rule**: for example *"a namespace named `iac-prod` must have a ResourceQuota with at least 4 pods"*. Write it, add a test, run both.
 
 ## 🚀 Step 5: dev → staging → prod ⭐ (10 minutes)
 ```bash
-for e in staging prod; do $TF $e plan && $TF $e apply; done
-$VERIFY                 # checks every environment that exists
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh staging plan
+```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh staging apply
+```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh prod plan
+```
+```bash
+./cloud-native-ops/projects/infra-factory/infra-repo/scripts/tf.sh prod apply
+```
+✔ Each plan says `Plan: 8 to add, 0 to change, 0 to destroy.` and each apply ends `✔ applied`. Now check all three environments at once:
+```bash
+./cloud-native-ops/projects/infra-factory/scripts/verify.sh
+```
+✔ Three `Environment:` blocks (dev, staging, prod), then `✔ Everything checks out.`
+```bash
 kubectl get ns -l app.kubernetes.io/managed-by=terraform --show-labels | cut -c1-120
 ```
 Compare `kubectl -n iac-dev get deploy` with `kubectl -n iac-prod get deploy,hpa,pdb`. Same chart, different tfvars: prod has 2+ Pods, an **autoscaler** and a **PodDisruptionBudget**. That is the whole promise of IaC: *the environments differ only where you wrote down that they differ*.
@@ -143,15 +198,39 @@ Now let a robot do it, with a human approval in the middle.
 ./cloud-native-ops/projects/infra-factory/scripts/up.sh --pipeline     # Jenkins + Git server + YOUR ~/infra repo + the job
 ./cicd-observability/scripts/forward.sh start                         # opens Jenkins (8081) and the Git server (3001)
 ```
-Open Jenkins http://localhost:8081 (admin / `z2h-jenkins`) → **infra-terraform**. The first run only registers the parameters; then **Build with Parameters**.
+Open Jenkins http://localhost:8081 (login `admin` / `z2h-jenkins`) → click **infra-terraform**.
+**The first run is automatic** (Jenkins only learns the parameters by running once). ✔ It ends green with `👋 First run: the parameters are now registered. Nothing was changed.` ✖ Still running after 2 minutes? → wait; the first run pulls the build Pod's images. Then in the left menu click **Build with Parameters**.
 
-| Try | Parameters | What you see |
+| Field | What it does | Leave as |
 |---|---|---|
-| a safe look | `TARGET_ENV=dev` `ACTION=plan-only` | plan in the log, policy ✔, nothing changed |
-| a real change | `TARGET_ENV=dev` `ACTION=plan-and-apply` | plan → policy → **⏸ Approval** → apply → verify |
-| the inspector says no | `IMAGE_TAG=latest` | **Policy check fails**; nothing applied, no approval asked |
-| catch a hand-edit | patch the quota by hand, then `ACTION=drift-check` | the build **fails** and prints the diff |
-| a new version | `IMAGE_TAG=1.5.1` (first: `./cicd-observability/scripts/ensure-image.sh 1.5.1`) | a rolling update through Terraform |
+| **TARGET_ENV** | which environment: `dev`, `staging`, `prod` | per row below |
+| **ACTION** | `plan-only` changes nothing; `plan-and-apply`; `drift-check`; `destroy` | per row below |
+| **IMAGE_TAG** | the app version Terraform runs (never `latest`) | `1.5.0` (the image `up.sh` built) |
+| **REQUIRE_APPROVAL** | ticked = the build stops and waits for you; prod always waits | ticked |
+
+When a build says **Input requested**, open the build, click **Apply**. Try these, in this order (each takes 30 to 90 seconds):
+
+| Try | Parameters | What you see (measured on a laptop) |
+|---|---|---|
+| a safe look | `TARGET_ENV=dev` `ACTION=plan-only` | green; `No changes. Your infrastructure matches the configuration.`; policy `8 tests, 7 passed, 1 warning, 0 failures` |
+| a real change | `TARGET_ENV=dev` `ACTION=plan-and-apply` | plan → policy → **⏸ Approval** (click **Apply**) → apply → verify; green |
+| the inspector says no | `IMAGE_TAG=latest` with `plan-and-apply` | **red** at *Policy check*: `image tag "latest" is not allowed`; *Approval* and *Apply* are skipped: nothing changed, nobody was asked |
+| catch a hand-edit | run this first, then `ACTION=drift-check`: `kubectl -n iac-dev patch resourcequota environment-budget --type=merge -p '{"spec":{"hard":{"pods":"60"}}}'` | **red**; the log shows `"pods" = "60" -> "6"` and `• DRIFT: someone changed the cluster by hand`. Undo: run `plan-and-apply` (approve): the code wins |
+| a new version | first `./cicd-observability/scripts/ensure-image.sh 1.5.1` (about 1 minute), then `IMAGE_TAG=1.5.1` with `plan-and-apply` | green; check: `kubectl -n iac-dev get deploy chai-stall -o jsonpath='{.spec.template.spec.containers[0].image}'` prints `localhost:30500/chai-stall:1.5.1` |
+
+> 🔁 **Did you do Infra Factory before, so `~/infra` already exists?** `up.sh --pipeline` then says `~/infra already exists: skipping`, and your copy keeps its **old `Jenkinsfile`** (its first run ends red and its default image version may not exist) and the old chart-path setting (which makes the drift check cry wolf). Refresh the two files **without losing your other work** (this replaces any change you made to those two files yourself):
+> ```bash
+> cp ./cloud-native-ops/projects/infra-factory/infra-repo/Jenkinsfile ~/infra/Jenkinsfile
+> ```
+> ```bash
+> cp ./cloud-native-ops/projects/infra-factory/infra-repo/terraform/modules/app/main.tf ~/infra/terraform/modules/app/main.tf
+> ```
+> ```bash
+> git -C ~/infra commit -am "the course's newest Jenkinsfile and app module"
+> ```
+> ```bash
+> git -C ~/infra push
+> ```
 
 Read the pipeline: [`infra-repo/Jenkinsfile`](infra-repo/Jenkinsfile). It runs the **same** `scripts/tf.sh` you ran by hand, in a Pod whose identity is `terraform-runner`: [`platform/00-tfstate-and-runner.yaml`](platform/00-tfstate-and-runner.yaml) shows what it may and may not do (it can build namespaces; it **cannot** touch nodes or read Secrets elsewhere: `verify.sh` proves both). Change something in `~/infra`, `git commit`, `git push`, and run the job again: **change management with a trail**.
 
@@ -173,7 +252,7 @@ Read the pipeline: [`infra-repo/Jenkinsfile`](infra-repo/Jenkinsfile). It runs t
 ./cloud-native-ops/projects/infra-factory/scripts/cleanup.sh              # destroys every environment THROUGH Terraform, then removes the state store and the runner's permissions
 ./cloud-native-ops/projects/infra-factory/scripts/cleanup.sh --keep-platform   # only the environments
 ```
-It checks that the namespaces are really gone. (`rm -rf ~/infra` removes your repo copy; the Git server's copy goes with `k8s-down.sh`.)
+It checks that the namespaces are really gone. (Your repo copy is the folder `~/infra`: delete it yourself with `rm -rf ~/infra` if you want; the Git server's copy goes with `./cicd-observability/scripts/k8s-down.sh`.)
 
 ## ✅ What you can now say in an interview
 *"I define environments as Terraform modules with per-environment variables and remote, locked state. Plans are saved, policy-checked with OPA/conftest, approved by a human and applied from a pipeline running under a least-privilege identity. I detect drift on a schedule."*

@@ -1,0 +1,24 @@
+# TASK 5: a one-time task. A Job runs a Pod until it finishes successfully, then stops (unlike a Deployment, which never ends).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: one-time-task
+  namespace: assessment
+spec:
+  completions: 1             # how many successful runs we need
+  backoffLimit: 2            # how many times to retry a failed run
+  template:
+    spec:
+      restartPolicy: Never   # a Job's Pod must be Never or OnFailure (never Always)
+      containers:
+        - name: task
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              echo "Task started on $(hostname)"
+              date
+              echo "Cleaning the chai counter..."
+              sleep 5
+              echo "Task finished: DONE"

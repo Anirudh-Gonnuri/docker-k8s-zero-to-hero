@@ -107,7 +107,7 @@ def main():
     nonprod = sum(r[6] for r in rows if r[2] in ("dev", "staging"))
     saving = nonprod * NIGHT_HOURS_OFF / 24
     print(f"  • night shift: dev and staging need nobody from 22:00 to 07:00. Closing them saves about ₹{saving:,.0f} a month "
-          f"({NIGHT_HOURS_OFF}h of 24).  ./scripts/night-shift.sh enable")
+          f"({NIGHT_HOURS_OFF}h of 24).  ./cloud-native-ops/projects/production-ready/scripts/night-shift.sh enable")
     for cc, name, env, count, cpu, mem, month, u in sorted(rows):
         if u and cpu > 0 and u[0] / cpu < 0.3 and month > 0:
             print(f"  • right-size {name}: it uses {u[0] / cpu:.0%} of the CPU it reserved. Lower its requests, or let the autoscaler decide.")

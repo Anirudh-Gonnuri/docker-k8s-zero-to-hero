@@ -1,0 +1,56 @@
+# TASK 3 (second half): the SAME Deployment as Task 1, now using the ConfigMap. Apply it over the old one: Kubernetes
+# rolls the Pods one at a time. New lines are marked  # <-- TASK 3
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webapp
+  namespace: assessment
+  labels:
+    app: webapp
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: webapp
+  template:
+    metadata:
+      labels:
+        app: webapp
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          ports:
+            - containerPort: 80
+          env:                                   # <-- TASK 3: three settings become environment variables
+            - name: APP_NAME
+              valueFrom:
+                configMapKeyRef: { name: webapp-config, key: APP_NAME }
+            - name: APP_ENV
+              valueFrom:
+                configMapKeyRef: { name: webapp-config, key: APP_ENV }
+            - name: WELCOME_MESSAGE
+              valueFrom:
+                configMapKeyRef: { name: webapp-config, key: WELCOME_MESSAGE }
+          volumeMounts:                          # <-- TASK 3: one key becomes a file inside the container
+            - name: config
+              mountPath: /etc/nginx/templates
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            periodSeconds: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      volumes:                                   # <-- TASK 3
+        - name: config
+          configMap:
+            name: webapp-config
+            items:
+              - key: default.conf.template
+                path: default.conf.template

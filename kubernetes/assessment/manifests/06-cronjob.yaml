@@ -1,0 +1,24 @@
+# TASK 6: the same kind of work, on a timetable. A CronJob creates a new Job every time the schedule fires.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: every-minute-report
+  namespace: assessment
+spec:
+  schedule: "*/1 * * * *"            # minute hour day-of-month month day-of-week: here, every minute
+  concurrencyPolicy: Forbid          # never start a run while the previous one is still going
+  successfulJobsHistoryLimit: 3      # keep the last 3 good runs to look at...
+  failedJobsHistoryLimit: 1          # ...and the last failed one
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: report
+              image: busybox:1.36
+              command:
+                - sh
+                - -c
+                - 'date; echo "Chai stall report: all counters open"'
