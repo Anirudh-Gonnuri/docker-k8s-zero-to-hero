@@ -162,9 +162,17 @@ In **iximuz Labs** use the lab's own port-exposing panel with the same port numb
 > 📌 **Your app repo is not the course repo.** `new-app-repo.sh` made `~/chai-stall` and pushed it to the Git server *inside your cluster*. You commit and push **there**. No GitHub account, no tokens, and **nothing you do can touch the shared course repository.** (This also removes the old "which branch is Jenkins building?" confusion: Jenkins always builds `main` of `chai-stall`.)
 
 ```bash
-cd ~/chai-stall && git log --oneline && git remote -v        # an ordinary Git repository with one commit
-ls                                                           # app/  chart/  ci/  jenkins/  Jenkinsfile  Jenkinsfile.dynamic  pipeline-config.json
+git -C ~/chai-stall log --oneline
 ```
+✔ One line: `... Initial commit: the Chai Stall`.
+```bash
+git -C ~/chai-stall remote -v
+```
+✔ `origin  http://localhost:3001/z2h/chai-stall.git` (an ordinary Git repository).
+```bash
+ls ~/chai-stall
+```
+✔ `Jenkinsfile  Jenkinsfile.dynamic  README.md  app  chart  ci  jenkins  pipeline-config.json`
 In **Gitea** (http://localhost:3001/z2h/chai-stall) look at *Settings → Webhooks*: one webhook points at Jenkins. In **Jenkins** open the **chai-stall** folder: `ci-cd`, `dynamic-checks`, `secrets-demo` and the `ops-*` buttons. Nobody clicked "New Item": the seed job read [`jenkins/jobs/*.groovy`](app-repo/jenkins/jobs/pipelines.groovy) from your repo and created them (Lab C03).
 
 ## Phase 3: The first green pipeline (25 min)
@@ -172,7 +180,7 @@ In a second terminal, watch the cluster work:
 ```bash
 kubectl -n cicd get pods -w
 ```
-In Jenkins open **chai-stall → ci-cd → Build Now**. (The first build only teaches Jenkins the pipeline's parameters; from the next one the button says **Build with Parameters**.)
+In Jenkins open **chai-stall → ci-cd → Build Now**. This first build is only a **short hello**: Jenkins learns the pipeline's parameters. ✔ It ends **green in under a minute** and the console says `👋 First run: the parameters are now registered. Nothing was built or changed.` ✖ Red? → open the console and read the first red stage. Now the left menu says **Build with Parameters**: click it, leave every field as it is (`STRATEGY=bluegreen`, `REQUIRE_APPROVAL` ticked) and click **Build**. That is the real first pipeline.
 
 **Watch the Pod appear.** A Pod named after the build starts with **five containers** (`jnlp` plus the four from [`ci/pod.yaml`](app-repo/ci/pod.yaml): `python`, `tools`, `kaniko`, `trivy`) and disappears when the build ends. Open one while it runs:
 ```bash
@@ -192,14 +200,35 @@ Things to notice:
 >
 > To see the gate bite, run **Build with Parameters** with `SCAN_MODE=enforce`: a CRITICAL finding fails the build, and so does a scanner that cannot get its database (a gate that cannot check must not wave things through). If that fails with "no vulnerability database is reachable", your cluster has no route to those mirrors: use `report`. `skip` does not scan at all (labs only, never real life).
 
-When it is green:
+When it is green, check it, one command at a time. ✔ = what you should see.
 ```bash
 ./cicd-observability/projects/ship-it/scripts/verify.sh 3
+```
+✔ `All checks for '3' passed.` (the registry lists your image versions, for example `1.0.1`, `1.0.2`)
+```bash
 ./cicd-observability/projects/ship-it/scripts/verify.sh 4
-curl -s localhost:8082/api/info          # staging
-curl -s localhost:8090/api/info          # production, through the Gateway
+```
+✔ `staging runs localhost:30500/chai-stall:1.0.N`, `production runs: chai-blue=...:1.0.N` and `ready replicas in production: 3`. (`N` is your build number.)
+Staging did not exist when you opened the doors, so open them once more. It is safe to repeat:
+```bash
+./cicd-observability/scripts/forward.sh start
+```
+✔ Five doors, now including `staging  http://localhost:8082`.
+```bash
+curl -s localhost:8082/api/info
+```
+✔ `{"service": "chai-stall", "version": "1.0.N", "hostname": "chai-stall-...` (staging). ✖ Nothing printed? → you skipped the `forward.sh start` above.
+```bash
+curl -s localhost:8090/api/info
+```
+✔ The same, with `"hostname": "chai-blue-..."` (production, through the Gateway; the first release always goes to blue).
+```bash
 kubectl get deploy,pods,svc -n stall-staging
+```
+```bash
 kubectl get deploy,pods,svc,httproute -n stall-prod
+```
+```bash
 helm list -A
 ```
 Open the build page: **Build Artifacts → `build-info.json`** holds the version, the image, its **digest** and the commit. That one file answers "what exactly runs in production, and where did it come from?" (Lab C04). Run it again with **Build with Parameters** and `REQUIRE_APPROVAL` unticked: no stop at all. That is continuous *deployment*; the first run was continuous *delivery*.
@@ -207,12 +236,11 @@ Open the build page: **Build Artifacts → `build-info.json`** holds the version
 ## Phase 4: Ship a feature, test-first (25 min)
 The festival is coming: add **vada** (₹8). In **your** repo, the way a real team does: failing test first, then the code.
 
-> 📍 **Where the files are:** in **your** repo, `~/chai-stall` (made by `new-app-repo.sh` in Phase 2), **not** in the course folder. The app is `~/chai-stall/app/app.py` and its tests are in `~/chai-stall/app/tests/`. Every block below starts with `cd ~/chai-stall`, so you can paste it from any folder. Check: `ls ~/chai-stall/app/app.py` (if it says *No such file*, run `./cicd-observability/scripts/new-app-repo.sh` from the course folder first).
+> 📍 **Where the files are:** in **your** repo, `~/chai-stall` (made by `new-app-repo.sh` in Phase 2), **not** in the course folder. Every command below uses that full path, so you can paste it from any folder. Check: `ls ~/chai-stall/app/app.py` (if it says *No such file*, run `./cicd-observability/scripts/new-app-repo.sh` from the course folder first).
 
-**4a. 🔴 Red: push only the test.**
+**4a. 🔴 Red: push only the test.** Create the test file:
 ```bash
-cd ~/chai-stall
-cat > app/tests/test_menu.py <<'EOF'
+cat > ~/chai-stall/app/tests/test_menu.py <<'EOF'
 """The menu has vada (a new item for the festival season)."""
 import sys
 import unittest
@@ -230,26 +258,46 @@ class MenuTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 EOF
-git add -A && git commit -m "test: vada should be on the menu" && git push
 ```
-Nothing else to press: the **webhook** starts a build within seconds. Watch `kubectl -n cicd get pods -w`: a build Pod appears, runs the tests, and the build goes **red at *Test***. Nothing was built, pushed or deployed: the stages after it were skipped. A broken change was stopped by a machine.
+Commit it and push it:
+```bash
+git -C ~/chai-stall add -A
+```
+```bash
+git -C ~/chai-stall commit -m "test: vada should be on the menu"
+```
+```bash
+git -C ~/chai-stall push
+```
+Nothing else to press: the **webhook** starts a build within seconds (in a terminal: `kubectl -n cicd get pods -w`: a build Pod appears).
+✔ The build goes **red at *Test*** (about 30 seconds) with `AssertionError: None != 8`. Nothing was built, pushed or deployed: the stages after it show *skipped due to earlier failure*. A broken change was stopped by a machine. ✖ No build started? → open the box at the end of this phase.
 
-**4b. 🟢 Green: make it pass.**
+**4b. 🟢 Green: make it pass.** Add vada to the menu (one command edits the line and removes the backup copy `sed` makes):
 ```bash
-cd ~/chai-stall
-sed -i.bak 's/"biscuit": 5}/"biscuit": 5, "vada": 8}/' app/app.py && rm app/app.py.bak
-grep -n '^MENU' app/app.py                                      # must now end with  "biscuit": 5, "vada": 8}
-python3 -m unittest discover -s app/tests 2>&1 | tail -3        # passes on your laptop first (skip if python3 is not installed)
-git commit -am "feat: add vada to the menu" && git push
+sed -i.bak 's/"biscuit": 5}/"biscuit": 5, "vada": 8}/' ~/chai-stall/app/app.py && rm ~/chai-stall/app/app.py.bak
 ```
-*(On macOS the `sed -i.bak ... && rm ...app.py.bak` form above works as written. If `grep` shows no `vada`, the edit did not apply: open `~/chai-stall/app/app.py` in any editor and add `, "vada": 8` inside the `MENU = {...}` line near the top.)*
-The build goes through to **Approval**. Press **Ship it**, then:
 ```bash
-curl -s -X POST 'localhost:8090/order?item=vada'               # {"ok": true, "item": "vada", "price_inr": 8, ...}
-kubectl -n stall-prod get pods -o wide                         # the Pods that serve it
-helm history chai-blue -n stall-prod                           # which revision is that? (or chai-green)
+grep -n '^MENU' ~/chai-stall/app/app.py
 ```
-✔ Your `git push` reached production, and you never typed a deploy command.
+✔ The line ends with `"biscuit": 5, "vada": 8}`. ✖ No `vada`? → the edit did not apply: open `~/chai-stall/app/app.py` in any editor and add `, "vada": 8` inside the `MENU = {...}` line near the top.
+```bash
+git -C ~/chai-stall commit -am "feat: add vada to the menu"
+```
+```bash
+git -C ~/chai-stall push
+```
+The build goes through to **Approval** (about 1 minute). In Jenkins open the build and press **Ship it**, then:
+```bash
+curl -s -X POST 'localhost:8090/order?item=vada'
+```
+✔ `{"ok": true, "item": "vada", "price_inr": 8, "served_by": "chai-green-..."}` (the colour is whichever stall your signboard points at now: the blue/green release moved it to the idle one).
+```bash
+kubectl -n stall-prod get pods -o wide
+```
+```bash
+helm history chai-green -n stall-prod
+```
+✔ A new revision (use `chai-blue` if your order was served by blue). ✔ Your `git push` reached production, and you never typed a deploy command.
 
 <details><summary>🧯 No build started after the push?</summary>
 
@@ -472,42 +520,61 @@ It wants at least two image versions built and at least one **failed** build (yo
 A pipeline you have never seen **fail** is a pipeline you do not trust. The chai-stall owner has seven guards at seven doors. Today you try to sneak a mistake past each one, and you watch the **right guard** stop you. The earlier a guard stops a mistake, the cheaper it is.
 
 ### 🪟 How every break works (the same four steps)
-1. **Break:** run the commands shown, **in `~/chai-stall`** (your own repo). Each one ends with `git commit` and `git push`.
+1. **Break:** run the commands shown. They change files in `~/chai-stall` (your own repo) and end with a commit and a push.
 2. **Watch:** a build starts by itself within seconds (the webhook). Open Jenkins → **chai-stall → ci-cd** and look at the stage view, and keep `kubectl -n cicd get pods -w` in a terminal.
 3. **Check:** the `kubectl` / `helm` commands shown.
-4. **Undo:** `cd ~/chai-stall && git revert --no-edit HEAD && git push` (this starts a green build).
+4. **Undo** (two commands; the second starts a green build that waits at *Approval*: press **Ship it** or just leave it):
+```bash
+git -C ~/chai-stall revert --no-edit HEAD
+```
+```bash
+git -C ~/chai-stall push
+```
 
 ### 🧪 6.1 A failing test → the *Test* guard
 You already did this in **Phase 4a**: the build went red at **Test** and nothing was built.
 
 ### 🧪 6.2 A leaked secret → the *Secret scan* guard
 ```bash
-cd ~/chai-stall
-printf '\nAPI_KEY = "AKIAABCDEFGHIJKLMNOP"\n' >> app/app.py && git commit -am "oops" && git push
+printf '\nAPI_KEY = "AKIAABCDEFGHIJKLMNOP"\n' >> ~/chai-stall/app/app.py
+```
+```bash
+git -C ~/chai-stall commit -am "oops"
+```
+```bash
+git -C ~/chai-stall push
 ```
 🔮 **Predict:** which stage goes red? Does anything reach staging?
 👀 **Watch:** the build goes **red at *Secret scan***. Its log prints the matching line (`app/app.py:...: API_KEY = "AKIA..."`) and then `✖ possible secret(s) found above.` The stages after it are skipped.
-✅ **Check:** nothing changed in the cluster: `helm list -n stall-staging` shows the same release and revision as before.
-🔙 **Undo:** `git revert --no-edit HEAD && git push`.
+✅ **Check:** nothing changed in the cluster: `helm list -n stall-staging` shows the same revision as before this build.
+🔙 **Undo:** the two undo commands above.
 🧠 A key in Git is already stolen the moment it is pushed. The guard's job is to stop it **before an image is built** with it inside. *(The Kubernetes scenario it echoes: S4.2.)*
 
 ### 🧪 6.3 A manifest the cluster would refuse → the *Chart: lint + ask the API server* guard
 ```bash
-cd ~/chai-stall
-sed -i.bak '/^      securityContext:/,/seccompProfile/d' chart/chai-stall/templates/deployment.yaml && rm chart/chai-stall/templates/deployment.yaml.bak
-git commit -am "remove the pod securityContext" && git push
+sed -i.bak '/^      securityContext:/,/seccompProfile/d' ~/chai-stall/chart/chai-stall/templates/deployment.yaml && rm ~/chai-stall/chart/chai-stall/templates/deployment.yaml.bak
 ```
-(That deletes the three Pod-level `securityContext` lines. Check: `git diff HEAD~1 --stat` shows 3 lines removed.)
+```bash
+git -C ~/chai-stall commit -am "remove the pod securityContext"
+```
+```bash
+git -C ~/chai-stall push
+```
+(That deletes the three Pod-level `securityContext` lines. ✔ The commit says `1 file changed, 3 deletions(-)`.)
 🔮 **Predict:** will an image even be built?
 👀 **Watch:** **red at *Chart: lint + ask the API server***, with `violates PodSecurity "restricted"` in the log: the cluster itself said no, before anything was built.
 ✅ **Check:** `kubectl get ns stall-staging stall-prod --show-labels | grep pod-security` shows the namespaces **enforce** `restricted`: that is who refused.
-🔙 **Undo:** `git revert --no-edit HEAD && git push`. *(Echoes S4.5 / Lab K16.)*
+🔙 **Undo:** the two undo commands above. *(Echoes S4.5 / Lab K16.)*
 
 ### 🧪 6.4 An image that runs as root → caught in staging
 ```bash
-cd ~/chai-stall
-sed -i.bak '/^USER 10001/d' app/Dockerfile && rm app/Dockerfile.bak
-git commit -am "drop the non-root user" && git push
+sed -i.bak '/^USER 10001/d' ~/chai-stall/app/Dockerfile && rm ~/chai-stall/app/Dockerfile.bak
+```
+```bash
+git -C ~/chai-stall commit -am "drop the non-root user"
+```
+```bash
+git -C ~/chai-stall push
 ```
 🔮 **Predict:** this time the build gets further. How far?
 👀 **Watch:** the image **builds and is pushed**, then **red at *Deploy to staging***. In another terminal:
@@ -517,17 +584,21 @@ kubectl -n stall-staging describe pod -l app.kubernetes.io/name=chai-stall | tai
 ```
 You should see `container has runAsNonRoot and image will run as root`. The pipeline prints this **evidence first**, then rolls the release back.
 ✅ **Check:** `helm history chai-stall -n stall-staging` (Helm's diary: `failed`, then `rolled back` or `superseded`) and `kubectl -n stall-staging get pods` (the good Pod is serving again).
-🔙 **Undo:** `git revert --no-edit HEAD && git push`. *(This is exactly Scenario S4.5.)*
+🔙 **Undo:** the two undo commands above. *(This is exactly Scenario S4.5.)*
 
 ### 🧪 6.5 A typo in the image name → caught in staging
 ```bash
-cd ~/chai-stall
-sed -i.bak "s|localhost:30500/chai-stall'|localhost:30500/chai-stal'|" Jenkinsfile && rm Jenkinsfile.bak
-git commit -am "typo in the image name" && git push
+sed -i.bak "s|localhost:30500/chai-stall'|localhost:30500/chai-stal'|" ~/chai-stall/Jenkinsfile && rm ~/chai-stall/Jenkinsfile.bak
+```
+```bash
+git -C ~/chai-stall commit -am "typo in the image name"
+```
+```bash
+git -C ~/chai-stall push
 ```
 🔮 **Predict:** does the image get built? Which Pod state will you see?
 👀 **Watch:** the image builds fine (the build uses another variable), then **red at *Deploy to staging***: `kubectl -n stall-staging get pods` shows `ErrImagePull` then `ImagePullBackOff`; `describe pod` shows `Failed to pull image ... chai-stal`. Evidence is printed, then the release rolls back.
-🔙 **Undo:** `git revert --no-edit HEAD && git push`. *(Echoes S1.2.)*
+🔙 **Undo:** the two undo commands above. *(Echoes S1.2.)*
 
 ### 🧪 6.6 A buggy release → the *canary* guard
 This is **Phase 5.5**: release with `INJECT_BUG` ticked and watch the automatic rollback.
@@ -553,63 +624,123 @@ Which guard caught each break, and **when**? Fill in:
 The earlier the guard, the cheaper the mistake.
 
 ## Phase 7: Extend the factory (20 min)
-Do **at least two**. Each one: **do → see → undo**, in `~/chai-stall`.
+Do **at least two**. Each one: **do → see → undo**. They all change files in your repo `~/chai-stall` (full paths below, no `cd` needed). Every `git push` also starts a normal build of `chai-stall → ci-cd`; if it stops at **Approval**, press **Ship it** (or leave it: it gives up after 10 minutes) so later builds are not held up.
+**The undo is always the same two commands** (add `HEAD~1` after `HEAD` if you pushed two changes):
+```bash
+git -C ~/chai-stall revert --no-edit HEAD
+```
+```bash
+git -C ~/chai-stall push
+```
 
 ### 🧩 7.1 A new check that you wrote (no Jenkinsfile change)
 ```bash
-cd ~/chai-stall
-python3 - <<'PY'
-import json
-f = "pipeline-config.json"; d = json.load(open(f))
+python3 - ~/chai-stall/pipeline-config.json <<'PY'
+import json, sys
+f = sys.argv[1]; d = json.load(open(f))
 d["checks"].append({"name": "no TODOs", "container": "tools", "cmd": "! grep -rn TODO app/app.py"})
 json.dump(d, open(f, "w"), indent=2)
 PY
-git commit -am "check: no TODOs" && git push
 ```
-👀 **See:** Jenkins → chai-stall → **dynamic-checks → Build Now**: a new parallel stage **no TODOs** appears and goes green. Add `# TODO` to `app/app.py`, push, run again: **that stage goes red**. 🔙 `git revert --no-edit HEAD && git push`. ([C03](../../C03-job-dsl-dynamic/README.md))
+```bash
+git -C ~/chai-stall commit -am "check: no TODOs"
+```
+```bash
+git -C ~/chai-stall push
+```
+👀 **See:** Jenkins → chai-stall → **dynamic-checks → Build Now**. ✔ The stage view shows a new parallel stage **no TODOs**, green (measured: stages `unit tests`, `secret scan`, `chart lint`, `no TODOs`). Now add a TODO and run it again:
+```bash
+printf '# TODO: fix later\n' >> ~/chai-stall/app/app.py
+```
+```bash
+git -C ~/chai-stall commit -am "add a TODO"
+```
+```bash
+git -C ~/chai-stall push
+```
+✔ **dynamic-checks → Build Now** again: **no TODOs goes red**, the other three stay green. 🔙 Undo both changes (the two commands at the top of this phase, with `HEAD HEAD~1`:  `git -C ~/chai-stall revert --no-edit HEAD HEAD~1`). ([C03](../../C03-job-dsl-dynamic/README.md))
 
 ### 🧩 7.2 A new button
 ```bash
-cd ~/chai-stall
-sed -i.bak "s/'retire'\]/'retire', 'analyse']/" jenkins/jobs/ops.groovy && rm jenkins/jobs/ops.groovy.bak
-git commit -am "button: analyse" && git push
+sed -i.bak "s/'retire'\]/'retire', 'analyse']/" ~/chai-stall/jenkins/jobs/ops.groovy && rm ~/chai-stall/jenkins/jobs/ops.groovy.bak
 ```
-👀 **See:** Jenkins → **00-seed → Build Now**; then **chai-stall → Operations** has a new **ops-analyse**. Build it: the console says `no canary is running` (that is what `k8s-deploy.sh analyse` answers when no canary exists). (A brand-new *action* means changing platform logic in the course repo's `k8s/pipeline/k8s-deploy.sh`, then `k8s-up.sh`.)
+```bash
+git -C ~/chai-stall commit -am "button: analyse"
+```
+```bash
+git -C ~/chai-stall push
+```
+👀 **See:** Jenkins → **00-seed → Build Now** (about 10 seconds); then **chai-stall → Operations** lists a new **ops-analyse**. Click it → **Build with Parameters → Build**. ✔ The console ends `no canary is running` and `Finished: SUCCESS` (that is what `k8s-deploy.sh analyse` answers when no canary exists). (A brand-new *action* means changing platform logic in the course repo's `k8s/pipeline/k8s-deploy.sh`, then `k8s-up.sh`.)
 
 ### 🧩 7.3 Autoscaling (Lab K13)
 ```bash
-./scripts/install-metrics-server.sh                       # from the course folder: the autoscaler needs numbers
-cd ~/chai-stall
-printf 'autoscaling:\n  enabled: true\n  minReplicas: 3\n  maxReplicas: 6\n' >> chart/chai-stall/values-prod.yaml
-git commit -am "autoscaling on" && git push
+./scripts/install-metrics-server.sh
 ```
-Release with Jenkins (`STRATEGY=rolling`), then:
+✔ `✔ metrics-server works` (the autoscaler needs numbers). Now switch it on in your chart:
 ```bash
-kubectl -n stall-prod get hpa -w
+printf 'autoscaling:\n  enabled: true\n  minReplicas: 3\n  maxReplicas: 6\n' >> ~/chai-stall/chart/chai-stall/values-prod.yaml
 ```
-👀 **See:** a line like `chai-blue   Deployment/chai-blue   cpu: 2%/70%   3   6   3`: the HPA keeps 3 to 6 Pods by CPU. 🔙 `git revert --no-edit HEAD && git push` and release again.
+```bash
+git -C ~/chai-stall commit -am "autoscaling on"
+```
+```bash
+git -C ~/chai-stall push
+```
+The push starts a build; press **Ship it** at *Approval*. When it is green:
+```bash
+kubectl -n stall-prod get hpa
+```
+👀 **See:** one line for the colour that was just released, for example `chai-blue   Deployment/chai-blue   cpu: <unknown>/70%   3   6   3`. (`<unknown>` for the first minute, then a real percentage like `2%/70%`: the HPA keeps 3 to 6 Pods by CPU.) 🔙 Undo with the two commands at the top and release again.
 
 ### 🧩 7.4 A drain that cannot hurt (Lab K17)
-Production has a PodDisruptionBudget (`minAvailable: 1`). In one terminal run the customer loop from Phase 5 (Terminal B). In another:
+Needs **two or more nodes**. On a one-node cluster (kind, Docker Desktop, minikube defaults) draining also removes your Jenkins: **skip this one there.** Production has a PodDisruptionBudget (`minAvailable: 1`). In one terminal run the customer loop from Phase 5 (Terminal B). In another:
 ```bash
 kubectl get nodes
-kubectl drain <a-node-name> --ignore-daemonsets --delete-emptydir-data
 ```
-👀 **See:** the drain moves Pods one by one (it **waits** rather than take the last Pod) and the customer loop shows **no `✖ FAILED`**. On a one-node `kind` cluster draining also removes your Jenkins, so **skip this one there**. 🔙 `kubectl uncordon <a-node-name>`.
+```bash
+kubectl drain NODE-NAME --ignore-daemonsets --delete-emptydir-data
+```
+(replace `NODE-NAME` with a worker node's name from the first command). 👀 **See:** the drain moves Pods one by one (it **waits** rather than take the last Pod) and the customer loop shows **no `✖ FAILED`**. 🔙 `kubectl uncordon NODE-NAME`.
 
 ### 🧩 7.5 A network rule (Lab K15)
-Production already has a NetworkPolicy. Try to reach it from outside:
+Production already has a NetworkPolicy. Try to reach it from outside (the `default` namespace):
 ```bash
 kubectl run t --rm -it --image=curlimages/curl -n default --restart=Never -- curl -m 3 chai-blue.stall-prod
 ```
-👀 **See:** it **times out** (refused by the policy). Now from the allowed side:
+✔ It **times out** (`curl: (28) ... timed out`): refused by the policy. (A `would violate PodSecurity` warning line above it is only a warning.) Now from the allowed side (the `cicd` namespace):
 ```bash
 kubectl run t --rm -it --image=curlimages/curl -n cicd --restart=Never -- curl -m 3 chai-blue.stall-prod
 ```
-It answers. 🧠 *Why is `cicd` allowed and `default` not?* (Read `chart/chai-stall/templates/networkpolicy.yaml`.)
+✔ It answers with the app's page. 🧠 *Why is `cicd` allowed and `default` not?* (Read `~/chai-stall/chart/chai-stall/templates/networkpolicy.yaml`.)
 
 ### 🧩 7.6 A new stage that guards image size
-Add a stage after *Record the artifact* in `~/chai-stall/Jenkinsfile` that runs `test $(stat -c %s out/image.tar) -lt 157286400` (fail if the image is over 150 MB). Push; the stage is green. Lower the number until it goes red, then put it back.
+Add a stage that fails the build if the image is over 150 MB (157286400 bytes). One command puts it just before *Deploy to staging*:
+```bash
+python3 - ~/chai-stall/Jenkinsfile <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+new = "    stage('Image size') {\n      steps { sh 'test $(stat -c %s out/image.tar) -lt 157286400' }\n    }\n\n"
+marker = "    stage('Deploy to staging') {"
+open(p, "w").write(s.replace(marker, new + marker, 1))
+PY
+```
+```bash
+git -C ~/chai-stall commit -am "stage: image size"
+```
+```bash
+git -C ~/chai-stall push
+```
+✔ The build shows a new stage **Image size**, green (the Chai Stall image is far below 150 MB). Now make the limit tiny so it must fail:
+```bash
+sed -i.bak 's/-lt 157286400/-lt 1000/' ~/chai-stall/Jenkinsfile && rm ~/chai-stall/Jenkinsfile.bak
+```
+```bash
+git -C ~/chai-stall commit -am "stage: tiny limit"
+```
+```bash
+git -C ~/chai-stall push
+```
+✔ **Image size goes red** and *Deploy to staging* is skipped. 🔙 Undo the tiny limit with the two commands at the top; the stage stays (green again).
 
 ## Phase 8: The same pipeline on GitHub Actions or GitLab CI (30 min)
 Jenkins is one CI. Most teams today run **Git-hosted CI**. Follow [**C01**](../../C01-git-based-ci/README.md) Steps 2 to 4 with your fork: [`.github/workflows/chai-stall-ci.yml`](../../../.github/workflows/chai-stall-ci.yml) runs tests on three Python versions, unit-tests the alert rules, builds and scans the image and publishes it to GHCR, with deploy jobs behind **environments** and approvals. For GitLab, copy [`ci-examples/gitlab-ci.yml`](../../ci-examples/gitlab-ci.yml). Where the Jenkins pipeline ends with `helm upgrade` into *your* cluster, a hosted runner needs credentials to reach a cluster: that is the one real step you would add in a company (a short-lived token or OIDC, never a kubeconfig in a variable).
@@ -688,7 +819,7 @@ rm -rf ~/chai-stall                  # your repo copy (optional)
 | `Deploy to staging` is red | the log now prints **the evidence before rolling back**: scroll to the `──── ` sections (Helm's message, Deployment and Pods, events, ReplicaSet conditions, container logs). `ReplicaSet conditions: FailedCreate … violates PodSecurity` = the namespace refused the Pod (S4.5); `Failed to pull image` = S1.2; `0/1 nodes are available` = S1.1 |
 | `forward.sh` says staging was skipped | normal before the first pipeline run: nothing is deployed in `stall-staging` yet |
 | `new-app-repo.sh`: cannot reach `localhost:3001` | `./cicd-observability/scripts/forward.sh start`; is port 3001 used by something else? |
-| `git push`: `rejected (fetch first)` or `no upstream branch` | an earlier run of `new-app-repo.sh` left a *different* history on the Git server (it's disposable: your lab Git server only). Replace it with yours: `cd ~/chai-stall && git push -u --force origin main`. (`new-app-repo.sh` now does this itself and says so.) Jenkins builds whatever is on the server, so until this push succeeds it keeps building the OLD copy |
+| `git push`: `rejected (fetch first)` or `no upstream branch` | an earlier run of `new-app-repo.sh` left a *different* history on the Git server (it's disposable: your lab Git server only). Replace it with yours: `git -C ~/chai-stall push -u --force origin main`. (`new-app-repo.sh` now does this itself and says so.) Jenkins builds whatever is on the server, so until this push succeeds it keeps building the OLD copy |
 | `git push` asks for a password | the remote has the lab login in the URL (`git remote -v`); if you cloned another way use `z2h` / `z2h-gitea-pass` |
 | Jenkins build: `No Kubernetes cloud was found` | Jenkins was installed without the chart's defaults: re-run `k8s-up.sh` |
 | `Scan image (Trivy)` is red | open the stage's log: usually the scanner cannot download its database from `mirror.gcr.io` / `ghcr.io` (a lab with restricted egress). Re-run with `SCAN_MODE=report` (never blocks) or `skip`. A *finding* (a CRITICAL CVE) is different: fix it by building on a newer base image |
